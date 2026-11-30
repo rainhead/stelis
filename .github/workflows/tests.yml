@@ -49,12 +49,14 @@ jobs:
       # THIS CLI renders SQL NULL and casts to VARCHAR in -list output ("checked on
       # 1.5.5 and 2.0.0"). Pinning turns those from remarks into something a bump has
       # to re-verify, rather than a silent drift under a floating `latest`. The
-      # version is the one beeatlas's fly/downloads.tsv pins, which is what the
-      # engine meets in production (beeatlas's nightly and Machine images).
+      # version is the one the projects that run Stelis in production pin in their
+      # fly/downloads.tsv (beeatlas's nightly and Machine images, salishsea-io's
+      # Machine image), which is what the engine meets there; while they move one at
+      # a time, it is the newer.
       - name: Install DuckDB CLI
         env:
-          DUCKDB_VERSION: '2.0.0'
-          DUCKDB_SHA256: 'c6507206baf7793c6013dbd82368469a45f20dc0e17a6f92f204602f652ed2bc'
+          DUCKDB_VERSION: '2.0.1'
+          DUCKDB_SHA256: 'b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca'
         run: |
           set -euo pipefail
           # From 2.0 the CLI ships as a .tar.gz, no longer a .zip.
