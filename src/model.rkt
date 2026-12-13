@@ -35,6 +35,7 @@
          required-tasks
          downstream-tasks
          topo-sort
+         first-tasks
          plan
          GRAPH-SNAPSHOT-VERSION
          graph->datum
@@ -469,11 +470,42 @@
            c))
        (loop (append next (cdr frontier)) (set-add seen (car frontier)))])))
 
-;; topo-sort : graph (setof symbol) -> (listof symbol)
+;; topo-sort : graph (setof symbol) [#:first (setof symbol)] -> (listof symbol)
 ;; Orders the given task names so every task follows the tasks producing its
 ;; inputs. Kahn's algorithm over the task-level dependency graph induced by the
-;; artifact edges. Errors on a cycle (the build graph must be a DAG).
-(define (topo-sort g task-names)
+;; artifact edges, a whole depth at a time, each depth by name. Errors on a cycle
+;; (the build graph must be a DAG).
+;;
+;; #:first (st-8it) names tasks to run before all the others: those upstream of
+;; what the caller wants published early (`--first', first-tasks). They are
+;; ordered among themselves, then the rest after them, each by the same rule. The
+;; set is closed upstream (first-tasks takes every producer it needs), so nothing
+;; in it waits on a task outside it, and the order stays topological. In a build
+;; that runs one task at a time, the first set's outputs then land as early as
+;; they can: after their own producers and nothing else. Empty, the order is the
+;; one above, unchanged.
+(define (topo-sort g task-names #:first [first-set (set)])
+  (define early (set-intersect first-set task-names))
+  (if (set-empty? early)
+      (topo-sort/depth g task-names)
+      (append (topo-sort/depth g early)
+              (topo-sort/depth g (set-subtract task-names early)))))
+
+;; first-tasks : graph (listof symbol) -> (setof symbol)
+;; The tasks to put first for `--first NAMES' (st-8it): for each name, the tasks
+;; required to produce it. A name may be an artifact, or a task, which stands for
+;; its outputs. Raises on a name that is neither, so a typo is not a silent no-op.
+(define (first-tasks g names)
+  (for/fold ([s (set)]) ([n (in-list names)])
+    (cond
+      [(hash-ref (graph-artifacts g) n #f) (set-union s (required-tasks g n))]
+      [(hash-ref (graph-tasks g) n #f)
+       => (lambda (t)
+            (for/fold ([s (set-add s n)]) ([o (in-list (task-outputs t))])
+              (set-union s (required-tasks g o))))]
+      [else (error 'first-tasks "--first ~a: no artifact or task by that name in the graph" n)])))
+
+(define (topo-sort/depth g task-names)
   ;; task-level deps: T depends on the producers of T's inputs that are also
   ;; in the required set.
   (define (deps-of name)
@@ -498,13 +530,13 @@
            (values n (set-subtract ds done))))
        (loop deps* (append (reverse ready) order))])))
 
-;; plan : graph symbol -> (values (listof symbol) (setof symbol))
+;; plan : graph symbol [#:first (setof symbol)] -> (values (listof symbol) (setof symbol))
 ;; Returns the required tasks in topological order, and the set of tasks in the
 ;; graph that were pruned (not upstream of the target) — the pruning is the
-;; whole point, so we surface it.
-(define (plan g target)
+;; whole point, so we surface it. #:first as for topo-sort.
+(define (plan g target #:first [first-set (set)])
   (define required (required-tasks g target))
-  (define ordered (topo-sort g required))
+  (define ordered (topo-sort g required #:first first-set))
   (define all-tasks (list->set (hash-keys (graph-tasks g))))
   (values ordered (set-subtract all-tasks required)))
 

@@ -232,3 +232,50 @@
          (make-artifact 'c.py 'code #:imports '(d.py ghost.py))
          (make-artifact 'd.py 'code))))
  "changing only an imports edge changes the graph digest")
+
+;; --- #:first (st-8it): what the caller wants early, then the rest -------------
+;; salishsea's shape: a snapshot feeds the occurrences, which feed the day files;
+;; page tasks read the snapshot too, and sort ahead of the day task by name at the
+;; same depth; a manifest reads everything only to run last.
+(define g-first
+  (build-graph
+   (list (make-task 'snapshot    'boundary  #:outputs '(snap))
+         (make-task 'occurrences 'transform #:inputs '(snap) #:outputs '(occ))
+         (make-task 'days        'transform #:inputs '(occ)  #:outputs '(day-files))
+         (make-task 'a-pages     'transform #:inputs '(snap) #:outputs '(pages-a))
+         (make-task 'b-pages     'transform #:inputs '(snap) #:outputs '(pages-b))
+         (make-task 'manifest    'transform #:inputs '(day-files pages-a pages-b)
+                    #:outputs '(manifest.json)))
+   (list (make-artifact 'snap 'file) (make-artifact 'occ 'file)
+         (make-artifact 'day-files 'dir) (make-artifact 'pages-a 'dir)
+         (make-artifact 'pages-b 'dir) (make-artifact 'manifest.json 'file))))
+(define all-first (list->set (hash-keys (graph-tasks g-first))))
+
+(check-equal? (topo-sort g-first all-first)
+              '(snapshot a-pages b-pages occurrences days manifest)
+              "by depth then name, the pages come before the day files")
+(check-equal? (topo-sort g-first all-first #:first (set))
+              (topo-sort g-first all-first)
+              "an empty #:first is the order without it")
+(check-equal? (first-tasks g-first '(day-files)) (set 'snapshot 'occurrences 'days)
+              "an artifact stands for the tasks required to produce it")
+(check-equal? (first-tasks g-first '(days)) (set 'snapshot 'occurrences 'days)
+              "a task stands for itself and what its outputs need")
+(check-exn #rx"--first nonesuch" (lambda () (first-tasks g-first '(nonesuch)))
+           "a name that is neither is refused, not ignored")
+(check-equal? (topo-sort g-first all-first #:first (first-tasks g-first '(day-files)))
+              '(snapshot occurrences days a-pages b-pages manifest)
+              "the day files' producers first, then the rest in their usual order")
+(check-equal? (topo-sort g-first all-first #:first (first-tasks g-first '(day-files pages-b)))
+              '(snapshot b-pages occurrences days a-pages manifest)
+              "several names: everything any of them needs goes first")
+;; the first set only reorders: a plan with #:first runs the same tasks
+(let-values ([(o1 p1) (plan g-first 'manifest.json)]
+             [(o2 p2) (plan g-first 'manifest.json #:first (first-tasks g-first '(day-files)))])
+  (check-equal? (list->set o1) (list->set o2) "the same tasks run")
+  (check-equal? p1 p2 "and the same are pruned"))
+;; a first name outside the plan's scope changes nothing
+(let ([required (required-tasks g-first 'pages-a)])
+  (check-equal? (topo-sort g-first required #:first (first-tasks g-first '(day-files)))
+                '(snapshot a-pages)
+                "only the first tasks that are in the plan go first"))
