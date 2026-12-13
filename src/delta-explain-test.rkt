@@ -185,4 +185,52 @@
 (check-equal? (key-delta->string sd) "2 of 3 keys: +bombus mixtus ~osmia lignaria"
               "names the moved species, same grammar as 'dir/db-relation")
 
+;; --- a partial run needs a delta for EVERY changed input (st-d9r) -------------
+;; `day` reads two keyed 'dirs (maps, maps2) and one 'file without keys (mask).
+(define g4
+  (build-graph
+   (list (make-task 'mk4 'transform #:outputs '(maps maps2))
+         (make-task 'day 'transform #:inputs '(maps maps2 mask)))
+   (list (make-artifact 'maps 'dir) (make-artifact 'maps2 'dir)
+         (make-artifact 'mask 'file #:provenance 'upstream))))
+(define state4 (build-path root ".stelis-d9r"))
+(define live2 (build-path root "maps2"))
+(make-directory live2)
+(display-to-file "X" (build-path live2 "x.svg"))
+(define prev2 (tree-hashes live2))
+(display-to-file "M" (build-path root "mask.geojson"))
+;; maps is recorded at its OLD map (prev-keys), so its live dir has moved since
+(void (history-append! state4 'maps g4 "0"
+                       (list (trace-record 'mk4 #f #f 'ok '() #f
+                                           (list (cons 'maps "m1") (cons 'maps2 "m2"))
+                                           (list (cons 'maps prev-keys) (cons 'maps2 prev2))
+                                           '()))))
+(display-to-file "XX" (build-path live2 "x.svg") #:exists 'replace)
+(define env4 (make-build-env (lambda (a _dir)
+                               (case a
+                                 [(maps) live] [(maps2) live2]
+                                 [(mask) (build-path root "mask.geojson")]
+                                 [else #f]))
+                             root (build-path state4 "cache")))
+(cache-store! (build-path state4 "cache") 'day
+              (snapshot "r" (hash 'maps "m1" 'maps2 "m2" 'mask "old-mask")) '() '())
+
+;; a keyed and an unkeyed input change together: the mask touches every key -> full
+(let ([d (decision 'run 'input-changed '(maps mask))])
+  (check-equal? (length (input-key-deltas g4 'day d env4 state4)) 1
+                "--why still names the keyed input's moved keys")
+  (check-false (partial-run-deltas g4 'day d env4 state4)
+               "an unkeyed input changed too -> full run"))
+;; two keyed inputs change, both with a basis: still partial
+(let ([pd (partial-run-deltas g4 'day (decision 'run 'input-changed '(maps maps2)) env4 state4)])
+  (check-equal? (map key-delta-artifact pd) '(maps maps2) "both keyed -> partial")
+  (check-equal? (key-delta-changed (cadr pd)) '("x.svg")))
+;; a keyed input with no recorded basis says nothing about which keys moved -> full
+(cache-store! (build-path state4 "cache") 'day
+              (snapshot "r" (hash 'maps "m1" 'maps2 "never-recorded" 'mask "old-mask")) '() '())
+(check-false (partial-run-deltas g4 'day (decision 'run 'input-changed '(maps maps2)) env4 state4)
+             "a keyed input without a basis -> full run")
+;; and one keyed input with a basis alone is partial, as before
+(check-equal? (length (partial-run-deltas g4 'day (decision 'run 'input-changed '(maps)) env4 state4)) 1)
+
 (delete-directory/files root)
