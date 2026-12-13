@@ -16,7 +16,8 @@
 #
 # Both trees must land at the same paths: a unix-style Racket install records its
 # prefix, and the engine's compiled bytecode records where its sources are. The
-# host image must carry libcrypto (Debian's libssl3; see the final stage below).
+# host image must carry libcrypto (libssl3t64 on Debian 13, libssl3 on 12; see the
+# final stage below).
 #
 # Build it by hand (the workflow passes the same arguments):
 #
@@ -30,10 +31,12 @@
 # fetched here once, which is why they need no mirror of their own.
 
 # Pinned by digest, the way the actions in .github/workflows are pinned by commit:
-# the index digest of debian:bookworm-slim on 2026-10-21. Debian 12, the same base
-# as salishsea's machine stage. To move it: `docker buildx imagetools inspect
-# debian:bookworm-slim` and replace the digest and the date.
-ARG DEBIAN_IMAGE=debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
+# the index digest of debian:trixie-slim on 2026-12-13. Debian 13. The two trees
+# depend on nothing the base compiled (Racket is upstream's prebuilt build, the
+# engine is Chez machine code), so a consumer on Debian 12 can still copy them.
+# To move it: `docker buildx imagetools inspect debian:trixie-slim` and replace the
+# digest and the date.
+ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # --- install Racket and compile the engine -----------------------------------
 FROM ${DEBIAN_IMAGE} AS build
@@ -68,13 +71,14 @@ RUN test -n "$STELIS_COMMIT" \
 # PATH. Nothing the install needed (curl, the CA store) comes along. What does
 # come from the base is the shared libraries the trees load: glibc and zlib,
 # which Racket links, and libcrypto, which the sha package opens through the FFI
-# (its SHA-1 is what addresses every 'file artifact). On Debian that is libssl3;
+# (its SHA-1 is what addresses every 'file artifact). On Debian 13 that is
+# libssl3t64 (Debian 12 called it libssl3, which 13 keeps only as a virtual name);
 # the build stage had it only as a dependency of the CA store, and so does a
 # consumer that installs curl, which is why no preflight saw it missing until
 # the suite ran in this stage.
 FROM ${DEBIAN_IMAGE}
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libssl3 \
+ && apt-get install -y --no-install-recommends libssl3t64 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/racket /opt/racket
 COPY --from=build /opt/stelis /opt/stelis
