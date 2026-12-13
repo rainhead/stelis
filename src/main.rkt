@@ -49,7 +49,8 @@
          "determinism.rkt"
          (only-in "edge-verify.rkt" verify-edges export-dir-artifact?)
          (only-in "build-log.rkt" build-log-html)
-         "read-trace.rkt")
+         "read-trace.rkt"
+         "build.rkt")
 
 (define mode (make-parameter 'plan))      ; 'plan | 'commands | 'explain | 'why | 'run | 'trace-reads | 'build | 'verify | 'verify-edges | 'history | 'moved-keys | 'block
 (define from-task (make-parameter #f))    ; with --build/--verify: bound to a suffix
@@ -421,29 +422,6 @@
   (list (cons "EXPORT_DIR" (path->string out))
         (cons "SOURCE_DATE_EPOCH" (source-date-epoch))))
 
-;; rebuild-keys-of : symbol
-;;   -> (or/c (cons (listof string) (listof string)) #f)
-;; The run-plan #:rebuild-keys-of hook (st-pd1): the (rebuild-keys . removed-relpaths)
-;; that makes a partial-capable task a TARGETED rebuild, or #f for a full one. For a
-;; partial-capable task about to rerun on a changed keyed input, fold the H1
-;; prospective delta into the two lists. #f (full) unless every changed input
-;; has a real per-key delta (partial-run-deltas, st-d9r); run-plan additionally requires the prior 'dir output to match its last
-;; clean-run receipt (prior-complete-build?, st-243) — a verified merge basis.
-;;
-;; WHAT EACH DELTA ARM MEANS is rebuild-policy.rkt's job, not this one's (st-qxq).
-;; It used to be inlined here as one fixed partition — rebuild = added+changed,
-;; prune = removed + ".json" — which is right for notes-harvest and wrong for any
-;; task whose output is not keyed by the input it read. This function now decides
-;; only WHETHER to go partial; the policy module decides what partial means.
-(define (rebuild-keys-of name)
-  (and (memq name (project-partial-tasks P))
-       (let-values ([(dec _snap) (decision+snapshot G name benv)])
-         (and (eq? 'run (decision-verdict dec))
-              (eq? 'input-changed (decision-reason dec))
-              ;; every changed input must name its keys, or the run is full (st-d9r)
-              (let ([deltas (partial-run-deltas G name dec benv stelis-state)])
-                (and deltas
-                     (deltas->rebuild+prune G name deltas)))))))
 
 ;; verify-seeds (st-dtq): the (src . basename) files to copy into a --verify
 ;; suffix's fresh build dir. The suffix's EXTERNAL input artifacts — those not
@@ -995,12 +973,6 @@
    (define to-run (plan-suffix ordered))
    ;; st-6qc: refuse to build a plan whose file/dir outputs can't be verified.
    (check-output-paths-resolvable G to-run benv)
-   ;; st-qxq: and refuse if a partial-capable task has a shape whose REMOVALS have
-   ;; no safe answer. Checked here, over the whole declared set rather than the
-   ;; plan, because it is a property of how the graph is AUTHORED — it should fail
-   ;; while someone is editing it, not on the rare later build where a key finally
-   ;; disappears and the wrong thing silently happens.
-   (check-partial-tasks G (project-partial-tasks P))
    ;; st-hdm: and refuse if two 'dir artifacts claim the same root. Nesting is how
    ;; a carve-out is expressed; an exact collision means neither carves out the
    ;; other, so both would content-address the same bytes while both claimed to
@@ -1018,45 +990,34 @@
    ;; blocks on the lock, and removes it once it holds the lock. Honoring it removes
    ;; it too, so a request nobody is waiting on costs one yielded build, not every one.
    (define yield-file (build-path stelis-state "yield"))
-   (define-values (status records)
-     (run-plan G to-run RT
-               #:env (task-env out)
-               #:context benv
-               #:state-dir stelis-state
-               #:rebuild-keys-of rebuild-keys-of
-               #:incremental? (lambda (name) (and (memq name (project-incremental-tasks P)) #t))
-               #:yield? (lambda () (file-exists? yield-file))))
-   (define yielded (for/sum ([v (in-hash-values status)] #:when (eq? v 'yielded)) 1))
-   (when (positive? yielded)
-     (when (file-exists? yield-file) (delete-file yield-file))
-     (printf "\n⏸ yielded with ~a task(s) left: another build asked for the lock. This build is recorded as far as it got; its caller reruns it (exit ~a).\n"
-             yielded EXIT-YIELDED))
    ;; build-timing: the bookkeeping after the last task, which no task's line covers.
    (define after-ms (make-hasheq))
    (define (after! phase thunk)
      (define t0 (current-inexact-monotonic-milliseconds))
      (begin0 (thunk)
              (hash-set! after-ms phase (- (current-inexact-monotonic-milliseconds) t0))))
-   ;; st-sds: append this build to the history (retiring last-build.rktd). The
-   ;; source-epoch is sequence metadata for browsing only — freshness never reads
-   ;; it. The graph snapshot is written once per distinct topology.
-   (after! 'history
-           (lambda ()
-             (history-append! stelis-state (or name 'all) G
-                              (source-date-epoch) records
-                              #:project (project-name P))))
-   ;; st-ml9.7: a project that keeps only recent history drops what has aged out,
-   ;; and the blocks only those builds named, before the log is rendered from it.
-   (let ([keep (project-history-retention P)])
-     (when keep
-       (define-values (builds blocks)
-         ;; in batches of a thirtieth of the retention (a day of 30): pruning
-         ;; rewrites the log, so once a day rather than once a build
-         (after! 'pruning (lambda () (history-prune! stelis-state keep #:slack (quotient keep 30)))))
-       (when (positive? builds)
-         (printf "history: ~a build~a older than ~a days expired, ~a block~a removed\n"
-                 builds (if (= 1 builds) "" "s") (quotient keep 86400)
-                 blocks (if (= 1 blocks) "" "s")))))
+   ;; build.rkt (st-0x1): the partial-task check, run-plan with its partial and
+   ;; incremental hooks, and the history's record of the build — the same code the
+   ;; property tests drive.
+   (define-values (status records pruned-builds pruned-blocks)
+     (build-plan! P G to-run RT
+                  #:env (task-env out)
+                  #:context benv
+                  #:state-dir stelis-state
+                  #:target (or name 'all)
+                  #:source-epoch (source-date-epoch)
+                  #:yield? (lambda () (file-exists? yield-file))
+                  #:timed after!))
+   (define yielded (for/sum ([v (in-hash-values status)] #:when (eq? v 'yielded)) 1))
+   (when (positive? yielded)
+     (when (file-exists? yield-file) (delete-file yield-file))
+     (printf "\n⏸ yielded with ~a task(s) left: another build asked for the lock. This build is recorded as far as it got; its caller reruns it (exit ~a).\n"
+             yielded EXIT-YIELDED))
+   (when (positive? pruned-builds)
+     (let ([keep (project-history-retention P)])
+       (printf "history: ~a build~a older than ~a days expired, ~a block~a removed\n"
+               pruned-builds (if (= 1 pruned-builds) "" "s") (quotient keep 86400)
+               pruned-blocks (if (= 1 pruned-blocks) "" "s"))))
    ;; A yielded build writes no report: it is not an answer about the target (the
    ;; target may be among the tasks left), and the caller's rerun writes its own.
    ;; A missing report is the cautious answer by design (st-3un).
