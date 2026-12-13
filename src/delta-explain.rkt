@@ -26,6 +26,7 @@
          "delta.rkt")
 
 (provide input-key-deltas
+         partial-run-deltas
          make-reason->string)
 
 ;; live-key-map : graph symbol build-env? -> (or/c (listof (cons string string)) #f)
@@ -64,6 +65,24 @@
                (define basis (and live digest (history-key-observation-at state-dir a digest)))
                (and basis (prospective-delta a (list basis) live))))]
     [else '()]))
+
+;; partial-run-deltas : graph symbol decision? build-env? path-string
+;;   -> (or/c (listof key-delta) #f)
+;; The deltas a TARGETED (partial) run may be driven by, or #f when the task must
+;; run in full (st-d9r). input-key-deltas drops a changed input that has no per-key
+;; map or no recorded basis, which is right for naming keys in --why but wrong for
+;; deciding a partial run: a changed input without keys (salishsea's water mask
+;; beside its day-keyed occurrences) touches every key, and a keyed input without a
+;; basis says nothing about which keys moved. So a partial run is allowed only when
+;; EVERY changed input the decision names produced a delta; otherwise #f, and the
+;; caller rebuilds whole.
+(define (partial-run-deltas g name d env state-dir)
+  (define deltas (input-key-deltas g name d env state-dir))
+  (define changed (decision-details d))
+  (and (pair? deltas)
+       (for/and ([a (in-list changed)])
+         (for/or ([kd (in-list deltas)]) (eq? a (key-delta-artifact kd))))
+       deltas))
 
 ;; make-reason->string : graph build-env? path-string -> (symbol decision? -> string)
 ;; The decorated reason renderer both printers accept as #:reason->string. Returns

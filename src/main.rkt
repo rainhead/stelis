@@ -426,8 +426,8 @@
 ;; The run-plan #:rebuild-keys-of hook (st-pd1): the (rebuild-keys . removed-relpaths)
 ;; that makes a partial-capable task a TARGETED rebuild, or #f for a full one. For a
 ;; partial-capable task about to rerun on a changed keyed input, fold the H1
-;; prospective delta into the two lists. #f (full) unless there is a real per-key
-;; delta; run-plan additionally requires the prior 'dir output to match its last
+;; prospective delta into the two lists. #f (full) unless every changed input
+;; has a real per-key delta (partial-run-deltas, st-d9r); run-plan additionally requires the prior 'dir output to match its last
 ;; clean-run receipt (prior-complete-build?, st-243) — a verified merge basis.
 ;;
 ;; WHAT EACH DELTA ARM MEANS is rebuild-policy.rkt's job, not this one's (st-qxq).
@@ -440,8 +440,9 @@
        (let-values ([(dec _snap) (decision+snapshot G name benv)])
          (and (eq? 'run (decision-verdict dec))
               (eq? 'input-changed (decision-reason dec))
-              (let ([deltas (input-key-deltas G name dec benv stelis-state)])
-                (and (pair? deltas)
+              ;; every changed input must name its keys, or the run is full (st-d9r)
+              (let ([deltas (partial-run-deltas G name dec benv stelis-state)])
+                (and deltas
                      (deltas->rebuild+prune G name deltas)))))))
 
 ;; verify-seeds (st-dtq): the (src . basename) files to copy into a --verify
