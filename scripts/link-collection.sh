@@ -31,6 +31,8 @@ if racket -l racket/base -e '(require stelis/project)' > /dev/null 2>&1; then
     fi
     echo "link-collection: a collection named stelis already loads from $linked, not from $src." >&2
     echo "  Remove that link first (raco pkg remove --scope <its scope> stelis), then run this again." >&2
+    echo "  Or, to run one command against this checkout and leave that link alone:" >&2
+    echo "  scripts/with-this-engine.sh <command>." >&2
     exit 1
 fi
 # the options before the source: `--link` takes none, and `--name` must precede it
