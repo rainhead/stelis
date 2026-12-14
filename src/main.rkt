@@ -60,6 +60,7 @@
 (define all? (make-parameter #f))           ; --all: build the whole graph (replaces run.py)
 (define mark-publish-args (make-parameter #f)) ; --mark-publish: (build epoch outcome stage path)
 (define report-dir (make-parameter #f))     ; --report-dir: with --build, where to write its report (st-3un)
+(define first-names (make-parameter '()))   ; --first: artifacts or tasks to build before the rest (st-8it)
 ;; --build's exit when it yielded to a waiting build (st-mxr.1.1, ADR 0018): the
 ;; caller should take the lock again and rerun. Distinct from 1 (a task failed or
 ;; was blocked: partial success, nothing to rerun) and from the shell's 75
@@ -121,6 +122,12 @@
               (all? #t)]
    [("--report-dir") dir "with --build: write DIR/build (`<number> <epoch>`, as --last-build prints it) and DIR/moved-keys (TARGET's moved keys, as --moved-keys prints them; absent = no basis), so the caller needs no second launch to ask (st-3un)"
                      (report-dir dir)]
+   #:multi
+   [("--first") nm ("put the tasks NM needs first in the plan, then the rest: NM is an artifact or a task,"
+                    "and may be given more than once. In a build that runs one task at a time, NM's files"
+                    "then land as early as they can (salishsea's day files before its page tasks, st-8it)."
+                    "Changes the ORDER only, never which tasks run; but --from's suffix follows the order")
+                (first-names (append (first-names) (list (string->symbol nm))))]
    #:args names
    (cond
      [(null? names) #f]
@@ -455,9 +462,13 @@
 (define (plan-for)
   (if (all?)
       (values (topo-sort G
-                         (list->set (hash-keys (graph-tasks G))))
+                         (list->set (hash-keys (graph-tasks G)))
+                         #:first (first-set))
               (set))
-      (plan G name)))
+      (plan G name #:first (first-set))))
+
+;; first-set : -> (setof symbol) — the tasks --first puts ahead of the rest (st-8it)
+(define (first-set) (first-tasks G (first-names)))
 
 ;; Restrict a plan to the suffix beginning at --from, or to --downstream's task and
 ;; its transitive consumers, when given. Used by --build (what runs), --commands
@@ -482,10 +493,14 @@
 
 ;; The scope clause for a plan's headline: ", from X" or ", downstream of X".
 (define (scope-note)
-  (cond
-    [(from-task) (format ", from ~a" (from-task))]
-    [(downstream-task) (format ", downstream of ~a" (downstream-task))]
-    [else ""]))
+  (string-append
+   (cond
+     [(from-task) (format ", from ~a" (from-task))]
+     [(downstream-task) (format ", downstream of ~a" (downstream-task))]
+     [else ""])
+   (if (null? (first-names))
+       ""
+       (format ", ~a first" (string-join (map symbol->string (first-names)) ", ")))))
 
 ;; --- the operator build log (st-9rf) -----------------------------------------
 ;; Render the history as ONE self-contained HTML page under the state dir. A pure
@@ -1073,7 +1088,7 @@
   [(eq? (mode) 'verify)
    ;; st-6qc: same guard as --build — the plan verify will run must have
    ;; verifiable file/dir outputs.
-   (define-values (ordered _pruned) (plan G name))
+   (define-values (ordered _pruned) (plan G name #:first (first-set)))
    (define to-run (plan-suffix ordered))
    (check-output-paths-resolvable G to-run benv)
    ;; st-dtq (1): compare the TARGET's on-disk file/dir, not a hardcoded
@@ -1193,7 +1208,7 @@
    (define required
      (for/fold ([s (set)]) ([a (in-list targets)])
        (set-union s (required-tasks G a))))
-   (define to-run (plan-suffix (topo-sort G required)))
+   (define to-run (plan-suffix (topo-sort G required #:first (first-set))))
    (unless (memq subject-task to-run)
      (error 'stelis "--why ~a: task ~a is not in the scope~a"
             name subject-task (scope-note)))
@@ -1230,7 +1245,11 @@
       (printf "  ≡ cached · ≈ conditional (upstream reruns) · ▶ would run\n\n")
       (print-plan-commands G to-run RT #:context benv)]
      [else
-      (printf "Minimal upstream — ~a task(s), in build order:\n" (length ordered))
+      (printf "Minimal upstream — ~a task(s)~a, in build order:\n"
+              (length ordered)
+              (if (null? (first-names))
+                  ""
+                  (format ", ~a first" (string-join (map symbol->string (first-names)) ", "))))
       (for ([t (in-list ordered)] [i (in-naturals 1)])
         (printf "  ~a. ~a  [~a]\n" i t (task-kind (hash-ref (graph-tasks G) t))))])
    (printf "\nPruned — ~a task(s) not upstream of ~a:\n  ~a\n"
