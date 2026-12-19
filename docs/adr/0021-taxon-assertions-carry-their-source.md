@@ -30,7 +30,7 @@ Most of the first literature data is about species and needs no inheritance at a
 
 2. **Fact files live in beeatlas, one per source, read as one directory.** They live in `content/trait-assertions/`, beside one shared glossary file. The directory is one authoritative `'dir` input artifact. `input-hash` already digests a directory input by its tree, and the input snapshot records each file's hash, so `--why` names the changed source file and adding a source changes no graph. `data/taxon-traits.rktd` moves there as the file whose source is the atlas; its `(glossary …)` section moves into the shared glossary.
 
-3. **A fact file opens with its source and a status.** The header gives a key, the full citation, a URL or DOI, the terms of use, and `draft` or `checked`. An assertion may carry its own `draft` status, so one added to a `checked` file, or an existing one edited, is held back without unpublishing the rest. Draft files and assertions are parsed on every build, and their errors are reported in the node's note without failing it, so mistakes show up before a curator checks the file rather than after. Errors in `checked` files fail the node, as now.
+3. **A fact file opens with its source's key and a status.** The key names an entry in beeatlas's publications register, `content/publications.toml`, which holds the citation, the DOI or URL and the terms of use; the atlas's own file uses `beeatlas`. Stelis does not read the register. Racket has no TOML reader in its standard library, and formatting a bibliography is the site's work, so Stelis passes keys through and the beeatlas build checks them. The status is `draft` or `checked`. An assertion may carry its own `draft` status, so one added to a `checked` file, or an existing one edited, is held back without unpublishing the rest. Draft files and assertions are parsed on every build, and their errors are reported in the node's note without failing it, so mistakes show up before a curator checks the file rather than after. Errors in `checked` files fail the node, as now.
 
 4. **The glossary is keyed by trait and property.** A value is defined for the place it is used: `nest/site/wood` and `nest/material/wood-chips` are different entries, and Bee-Gap's "Wood" would be a third if it were ever brought in. Regions are defined in the same file, each with its relation to Washington: within, overlapping, adjacent, or elsewhere.
 
@@ -52,7 +52,6 @@ Most of the first literature data is about species and needs no inheritance at a
 11. **The mart's per-species traits are not turned into assertions.** The node keeps reading `species_traits.parquet` for the Bee-Gap cross-check and the edges, exactly as now. Making those values assertions would put a second `nesting` vocabulary into the edges' input. It would also cite Bee-Gap for the one value a correction replaced, and present the genus table we inferred from Bee-Gap as if Bee-Gap had stated it. Bringing them together is a later decision.
 
 12. **`species_reasoning.json` grows, and keeps its old keys for one release.** A deploy renders against the previous nightly's file, so the page must read both shapes while the change rolls out: an old file without the new keys renders as having no literature assertions, not as an error. The existing keys (`glossary`, and per species `value`, `because` and `explanation`) stay for the atlas's own scalar assertions. New keys carry the rest:
-    - `sources`: key, citation, URL and terms, once each;
     - per species `assertions`: identity, trait, value (a symbol, or for a structured value an object of property to list of values), fields, source key, and proof;
     - the glossary keyed by trait and property.
 
@@ -73,6 +72,7 @@ Most of the first literature data is about species and needs no inheritance at a
 
 - **Keep the fact file in Stelis and add the literature to it.** The facts describe BeeAtlas's taxa and come from its sources. Every transcription would be a Stelis commit.
 - **Move the facts before the graph.** The fact-file format would then live in one repository and the files in another, with the seam that reads beeatlas's marts on the Stelis side. Every format change would be two commits and a pin move.
+- **Put the citation in each fact file's header.** BeeAtlas already keeps citations in three places as free text; a fourth copy per fact file would be one more to fall out of step.
 - **One file holding every source.** A source could no longer be reviewed, marked `checked`, or withdrawn as a unit.
 - **Put the literature in dbt seeds and leave the node alone.** It was beeatlas ADR 0049's first draft. A flat row cannot hold a nest's site together with its materials, and pages would have three trait mechanisms.
 - **Keep the theory's `asserts(K, T, V)` and add a proof slot.** It would still merge identical assertions from two sources, and every new field would become another argument of every rule.
