@@ -19,22 +19,33 @@
 ;; module graph. Nothing is instantiated, so this is safe to call while the graph
 ;; is still being authored.
 ;;
-;; SCOPE, deliberately: only STRING requires are followed — the project's own
-;; relative-path modules. Collection requires (racket/base, json, datalog) are
-;; NOT followed and NOT hashed: they are library dependencies pinned by the
-;; package installation, not source this repo edits. A `datalog' package upgrade
+;; SCOPE, deliberately: STRING requires are followed — the project's own
+;; relative-path modules — and so are requires of the engine's own collection,
+;; `stelis/<name>` (st-jh0). A project graph kept in its own repository (ADR 0020)
+;; requires the engine by collection path, and a derivation node there runs engine
+;; code (beeatlas's taxon-derive.rkt runs stelis/taxon-inherit): an edit to that
+;; code must still change the node's address, as it did when both were string
+;; requires inside this repo. Other collection requires (racket/base, json,
+;; datalog) are NOT followed and NOT hashed: they are library dependencies pinned
+;; by the package installation, not source anyone here edits. A `datalog' package upgrade
 ;; therefore does not invalidate; that is a known, recorded limit, and the same
 ;; one the Python side has for installed packages.
 
 (require racket/list
          racket/path
-         racket/set)
+         racket/set
+         racket/string)
 
 (provide module-local-requires
          rkt-import-closure)
 
 ;; module-local-requires : path-string -> (listof path)
-;; The modules `p' requires by relative path, resolved against p's own directory.
+;; The modules `p' requires by relative path, resolved against p's own directory,
+;; and the engine modules it requires as `stelis/<name>', resolved through the
+;; installed collection. A `stelis' module the collection does not hold resolves to
+;; a path that does not exist (inside the collection's directory, or under
+;; /nonexistent-stelis-collection when no collection is linked at all), which the
+;; closure keeps and the cache reports as unresolvable: a rerun, never a false hit.
 ;; Over-approximates on purpose: every string literal inside any `require' form is
 ;; taken, wherever it sits (a submodule, `for-syntax', `only-in'). Over-hashing
 ;; costs an occasional extra rebuild; under-hashing costs a false cache hit, and
@@ -51,8 +62,38 @@
     [(not datum) '()]
     [else
      (define dir (path-only (path->complete-path p)))
-     (for/list ([s (in-list (require-strings datum))])
-       (simplify-path (build-path dir s)))]))
+     (append
+      (for/list ([s (in-list (require-strings datum))])
+        (simplify-path (build-path dir s)))
+      (map engine-module-path (require-engine-modules datum)))]))
+
+;; engine-module-path : (listof string) -> path
+;; `stelis/a/b' arrives as '("a" "b"): file b.rkt in collection stelis/a.
+(define (engine-module-path parts)
+  (define file (string-append (last parts) ".rkt"))
+  (define colls (cons "stelis" (drop-right parts 1)))
+  (apply collection-file-path file colls
+         #:fail (lambda (_) (apply build-path "/nonexistent-stelis-collection"
+                                   (append colls (list file))))))
+
+;; every `stelis/...' module path inside a `require' form, as its segments after
+;; `stelis'. A bare `stelis' (the collection's main.rkt) is not used by any graph,
+;; and is left out.
+(define (require-engine-modules x)
+  (cond
+    [(and (pair? x) (eq? 'require (car x))) (engine-symbols-in (cdr x))]
+    [(pair? x) (append (require-engine-modules (car x)) (require-engine-modules (cdr x)))]
+    [else '()]))
+
+(define (engine-symbols-in x)
+  (cond
+    [(symbol? x)
+     (define parts (string-split (symbol->string x) "/"))
+     (if (and (> (length parts) 1) (equal? (car parts) "stelis"))
+         (list (cdr parts))
+         '())]
+    [(pair? x) (append (engine-symbols-in (car x)) (engine-symbols-in (cdr x)))]
+    [else '()]))
 
 ;; every string literal appearing inside a `require' form, anywhere in the datum
 (define (require-strings x)
