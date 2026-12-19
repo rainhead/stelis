@@ -10,7 +10,8 @@
          racket/list
          racket/path
          racket/string
-         "rkt-imports.rkt")
+         "rkt-imports.rkt"
+         "test-gate.rkt")
 
 (define tmp (make-temporary-file "stelis-rktimports-~a" 'directory))
 (define (write-module! name . lines)
@@ -76,14 +77,16 @@
 (define outside (write-module! "outside.rkt"
                                "(require racket/list (only-in stelis/model task-name) \"b.rkt\")"
                                "(require stelis/duckdb (prefix-in stelis/ racket/string))"
-                               "(require stelis/no-such-module)"))
+                               "(require stelis/no-such-module)"
+                               "(define (f) (local-require stelis/trace) 1)"))
 (cond
   [(collection-file-path "duckdb.rkt" "stelis" #:fail (lambda (_) #f))
    (define reqs (module-local-requires outside))
    (check-not-false (member (engine "model.rkt") reqs) "stelis/model inside only-in is followed")
    (check-not-false (member (engine "duckdb.rkt") reqs) "a bare stelis/duckdb is followed")
-   (check-equal? (length reqs) 4
-                 "b.rkt, two engine modules and the missing one; racket/list and a prefix-in prefix are not modules here")
+   (check-equal? (length reqs) 5
+                 "b.rkt, three engine modules and the missing one; racket/list and a prefix-in prefix are not modules here")
+   (check-not-false (member (engine "trace.rkt") reqs) "local-require of stelis/trace is followed")
    (check-not-false (for/or ([r (in-list reqs)])
                       (and (regexp-match? #rx"no-such-module[.]rkt$" (path->string r))
                            (not (file-exists? r))))
@@ -93,7 +96,7 @@
                     "sanity: exec.rkt's own string requires are followed from inside the collection")
    (check-not-false (member (engine "duckdb.rkt") closure)
                     "the closure crosses from the project's module into the engine")]
-  [else (printf "rkt-imports-test: NOT CHECKED — the stelis collection is not linked, so engine requires were not followed\n")])
+  [else (skip-or-fail "rkt-imports-test" "the stelis collection is not linked, so engine requires were not followed")])
 
 (define seam (build-path (current-directory) "src" "taxon-derive.rkt"))
 (when (file-exists? seam)

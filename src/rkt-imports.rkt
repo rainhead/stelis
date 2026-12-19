@@ -76,12 +76,15 @@
          #:fail (lambda (_) (apply build-path "/nonexistent-stelis-collection"
                                    (append colls (list file))))))
 
-;; every `stelis/...' module path inside a `require' form, as its segments after
-;; `stelis'. A bare `stelis' (the collection's main.rkt) is not used by any graph,
-;; and is left out.
+;; every `stelis/...' module path inside a `require' or `local-require' form, as its
+;; segments after `stelis'. A bare `stelis' (the collection's main.rkt) is not used
+;; by any graph, and is left out. NOT followed, so not hashed: a module reached by
+;; lazy-require, dynamic-require or define-runtime-module-path-index, and a
+;; `#lang' from the collection. A derivation's code must not load engine modules
+;; those ways, or an edit to them would not change its address.
 (define (require-engine-modules x)
   (cond
-    [(and (pair? x) (eq? 'require (car x))) (engine-symbols-in (cdr x))]
+    [(and (pair? x) (memq (car x) '(require local-require))) (engine-symbols-in (cdr x))]
     [(pair? x) (append (require-engine-modules (car x)) (require-engine-modules (cdr x)))]
     [else '()]))
 
@@ -98,7 +101,7 @@
 ;; every string literal appearing inside a `require' form, anywhere in the datum
 (define (require-strings x)
   (cond
-    [(and (pair? x) (eq? 'require (car x))) (strings-in (cdr x))]
+    [(and (pair? x) (memq (car x) '(require local-require))) (strings-in (cdr x))]
     [(pair? x) (append (require-strings (car x)) (require-strings (cdr x)))]
     [else '()]))
 
