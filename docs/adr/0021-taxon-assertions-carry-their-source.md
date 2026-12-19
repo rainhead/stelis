@@ -1,6 +1,6 @@
 # ADR 0021 — Taxon assertions carry their source, and sources may disagree (st-a7z)
 
-**Status:** proposed · **Horizon:** 2 (reasoning) · **Date:** 2026-12-19
+**Status:** accepted · **Horizon:** 2 (reasoning) · **Date:** 2026-12-19
 
 The engine half of beeatlas [ADR 0049](https://github.com/rainhead/beeatlas/blob/main/docs/adr/0049-a-species-trait-is-a-set-of-sourced-assertions.md), which decides what a species' traits are and how its pages show them. This ADR decides what changes in taxon reasoning to make that possible, and in what order.
 
