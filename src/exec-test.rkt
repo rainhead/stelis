@@ -153,4 +153,23 @@
               "Python 3.14.3"
               "a standalone probe never touches the launch prefix")
 
+;; A labelled run closes the pipes it read the task's output from (st-ovu). Each
+;; run used to leave two descriptors open, so a process that runs many builds
+;; (soundness-test) hit EMFILE at a container's default limit of 1024.
+(define fd-dir "/proc/self/fd")
+(define (open-fds) (length (directory-list fd-dir)))
+(cond
+  [(directory-exists? fd-dir)
+   (define quiet (open-output-nowhere))
+   (define (labelled-run)
+     (parameterize ([current-output-port quiet] [current-error-port quiet])
+       (run-task g 'derive runtimes #:label 'derive)))
+   (labelled-run) ; warm up: the first run may open descriptors that stay open by design
+   (define before (open-fds))
+   (for ([_ (in-range 20)]) (labelled-run))
+   (check-true (<= (open-fds) (+ before 2))
+               (format "20 labelled runs left ~a descriptors open, against ~a before"
+                       (open-fds) before))]
+  [else (printf "exec-test: NOT CHECKED — no ~a, so descriptor leaks were not counted\n" fd-dir)])
+
 (delete-directory/files tmp)
