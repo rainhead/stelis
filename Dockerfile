@@ -57,11 +57,19 @@ ENV PATH=/opt/racket/bin:$PATH
 # The engine: the whole checkout (.dockerignore keeps out .git, the beads database
 # and local state), compiled, with the commit it came from written beside it so a
 # consumer's build can assert that the digest it pinned is the commit it meant.
+# Every library module is compiled, not only what main.rkt requires: a project's
+# graph lives in its own repository (ADR 0020) and requires engine modules main.rkt
+# never does (beeatlas's taxon-inherit, notes-digest, duckdb). A consumer's image
+# compiles its graph as an unprivileged user that cannot write /opt/stelis, so an
+# engine module left uncompiled here would fail that build, or recompile in memory
+# on every start.
 ARG STELIS_COMMIT
 COPY . /opt/stelis/
 RUN test -n "$STELIS_COMMIT" \
  && echo "$STELIS_COMMIT" > /opt/stelis/commit \
- && raco make /opt/stelis/src/main.rkt \
+ && cd /opt/stelis/src \
+ && raco make main.rkt $(ls *.rkt | grep -v -e '-test[.]rkt$' -e '^info[.]rkt$') \
+ && cd / \
  && bash /opt/stelis/scripts/link-collection.sh \
  && bash /opt/stelis/scripts/preflight.sh \
  && racket /opt/stelis/src/main.rkt --help > /dev/null
