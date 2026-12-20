@@ -128,7 +128,7 @@ entries are unchanged; what changed is that they need a pull to start.
   **Inheritance (st-ozp) is delivered:** a new `derivation` invoke variant runs a
   transform *inside* the engine (`taxon-inherit.rkt` rules + `taxon-derive.rkt`
   seam), and `taxon-reasoning` publishes `species_reasoning.json` from curated
-  assertions in `data/taxon-traits.rktd`. Seven assertions — at subfamily, tribe,
+  assertions in `data/taxon-traits.rktd` (both in beeatlas since st-jh0: `stelis/taxon-derive.rkt`, `content/trait-assertions/beeatlas.rktd`). Seven assertions — at subfamily, tribe,
   genus, and subgenus rank, across three families — characterize 106 species;
   Bee-Gap independently agrees on 95 and has no value for the other 11 (the
   coverage win, measured). The cross-check runs BOTH ways: it also names species

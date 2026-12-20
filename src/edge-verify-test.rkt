@@ -13,8 +13,7 @@
          racket/port
          "edge-verify.rkt"
          "model.rkt"
-         "exec.rkt"
-         "beeatlas.rkt")
+         "exec.rkt")
 
 ;; --- classify-outputs: declared vs appeared basenames -----------------------
 
@@ -120,16 +119,21 @@
 
 ;; --- export-dir-artifact?: EXPORT_DIR reads vs fixed-path reads --------------
 
-;; @export copies and terminal outputs vary with export-dir -> EXPORT_DIR
-(check-true (export-dir-artifact? beeatlas-path 'occurrences.parquet@export)
-            "@export mart copy is an EXPORT_DIR artifact")
-(check-true (export-dir-artifact? beeatlas-path 'places.json)
+;; A resolver shaped like a project's: an export copy lives under the export dir,
+;; a sandbox file at a fixed path, and a database relation resolves to no file.
+;; (beeatlas's real resolver is checked in its stelis/graph-engine-test.rkt.)
+(define (toy-path a export-dir)
+  (case a
+    [(mart.parquet@export site.json) (build-path export-dir (symbol->string a))]
+    [(mart.parquet raw.csv) (build-path "/sandbox" (symbol->string a))]
+    [else #f]))
+(check-true (export-dir-artifact? toy-path 'mart.parquet@export)
+            "an @export copy is an EXPORT_DIR artifact")
+(check-true (export-dir-artifact? toy-path 'site.json)
             "a terminal export target is an EXPORT_DIR artifact")
-
-;; sandbox marts, raw inputs, and db-relations do NOT vary with export-dir
-(check-false (export-dir-artifact? beeatlas-path 'occurrences.parquet)
+(check-false (export-dir-artifact? toy-path 'mart.parquet)
              "the sandbox mart is a fixed-path (ambient) input")
-(check-false (export-dir-artifact? beeatlas-path 'taxa.csv.gz)
+(check-false (export-dir-artifact? toy-path 'raw.csv)
              "a raw input is fixed-path")
-(check-false (export-dir-artifact? beeatlas-path 'geographies_places)
+(check-false (export-dir-artifact? toy-path 'a_relation)
              "a db-relation resolves to #f — not an EXPORT_DIR file")

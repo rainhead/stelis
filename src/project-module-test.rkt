@@ -64,10 +64,13 @@
   (check-equal? code3 1)
   (check-true (regexp-match? #rx"provides no `project'" err3))
 
-  ;; and the registry still answers by name: an unknown name is refused with the
-  ;; names it knows (loading beeatlas's graph itself needs its checkout, which CI lacks)
-  (define-values (_o4 err4 code4) (cli "--project" "nope" "--commands" "--all"))
+  ;; the engine registers no projects (st-6lr): a bare name is refused with a
+  ;; pointer to the module path, and so is leaving --project out
+  (define-values (_o4 err4 code4) (cli "--project" "beeatlas" "--commands" "--all"))
   (check-equal? code4 1)
-  (check-true (regexp-match? #rx"known: beeatlas" err4))
+  (check-true (regexp-match? #rx"registers no projects by name" err4))
+  (define-values (_o5 err5 code5) (cli "--commands" "--all"))
+  (check-equal? code5 1)
+  (check-true (regexp-match? #rx"--project is required" err5))
 
   (delete-directory/files tmp))

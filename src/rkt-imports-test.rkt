@@ -98,11 +98,8 @@
                     "the closure crosses from the project's module into the engine")]
   [else (skip-or-fail "rkt-imports-test" "the stelis collection is not linked, so engine requires were not followed")])
 
-(define seam (build-path (current-directory) "src" "taxon-derive.rkt"))
-(when (file-exists? seam)
-  (define closure (names (rkt-import-closure seam)))
-  (for ([m (in-list '("taxon-derive.rkt" "taxon-inherit.rkt" "duckdb.rkt" "cache.rkt" "model.rkt"))])
-    (check-true (and (member m closure) #t)
-                (format "~a is in the real seam's closure" m))))
+;; The real derivation's closure (beeatlas's taxon-derive.rkt reaching the engine's
+;; taxon-inherit.rkt, duckdb.rkt and the rest) is checked in beeatlas's
+;; stelis/graph-engine-test.rkt, where that module lives (st-6lr).
 
 (delete-directory/files tmp)
