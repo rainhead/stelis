@@ -242,11 +242,75 @@
                                      (overruled (site soil)) (retract) (reason "r"))))
             "a correction is the atlas's judgement, so only the atlas's file holds one")
 
-(fails-with #rx"generation start end"
+(fails-with #rx"takes two months 1-12"
             (replace-file BASE "cane-2007.rktd"
                           '(trait-assertions (source cane-2007) (status checked)
-                            (genus "Osmia" (flight-season (generation 7 3)))))
-            "a generation runs forward within a year")
+                            (genus "Osmia" (flight-season (generation 7 13)))))
+            "a month is 1 to 12")
+(check-equal? (errors-of (replace-file BASE "cane-2007.rktd"
+                                       '(trait-assertions (source cane-2007) (status checked)
+                                         (genus "Osmia" (flight-season (generation 11 2))))))
+              '()
+              "a season may run across the new year")
+
+;; A mistyped clause-level status must not publish the clause as checked.
+(fails-with #rx"status is draft or checked"
+            (replace-file BASE "cane-2007.rktd"
+                          '(trait-assertions (source cane-2007) (status checked)
+                            (species "Osmia integra" (status drfat) (nest (site soil)))))
+            "a clause's (status drfat) is an error, not silence")
+
+(fails-with #rx"every atlas name in one"
+            (replace-file BASE "michener-2007.rktd"
+                          '(trait-assertions (source michener-2007) (status checked)
+                            (species "Megachile x" (atlas-name "Megachile perihirta")
+                              (atlas-name "Megachile montivaga") (nest (material leaf)))))
+            "a second atlas-name is refused, not ignored")
+
+(define (atlas-with . corrections)
+  (replace-file BASE "beeatlas.rktd"
+                `(trait-assertions (source beeatlas) (status checked) ,@corrections)))
+
+(fails-with #rx"unknown part locater"
+            (atlas-with '(correct (source cane-2007) (species "Osmia integra") (trait nest)
+                                  (locater "Table 1") (overruled (site soil) (material leaf))
+                                  (retract) (reason "r")))
+            "a misspelled matching field is refused, not ignored")
+(fails-with #rx"name exactly one target"
+            (atlas-with '(correct (source cane-2007) (species "Osmia integra") (genus "Osmia")
+                                  (trait nest) (overruled (site soil) (material leaf))
+                                  (retract) (reason "r")))
+            "a correction names one target")
+(fails-with #rx"nest: expected a field \\(name value\\)"
+            (atlas-with '(correct (source cane-2007) (species "Osmia integra") (trait nest)
+                                  (cited) (overruled (site soil) (material leaf))
+                                  (retract) (reason "r")))
+            "a malformed matching field is a parse error")
+(check-equal? (errors-of (atlas-with '(correct (status draft) (source cane-2007) (species "Osmia integra")
+                                               (trait nest) (cited) (overruled (site soil)) (retract) (reason "r"))))
+              '()
+              "…which in a draft correction is reported, not raised")
+(fails-with #rx"both correct cane-2007#1.1"
+            (atlas-with '(correct (source cane-2007) (species "Osmia integra") (trait nest)
+                                  (locator "Table 1") (overruled (site soil) (material leaf))
+                                  (retract) (reason "r"))
+                        '(correct (source cane-2007) (species "Osmia integra") (trait nest)
+                                  (overruled (site soil) (material leaf))
+                                  (replace (site wood)) (reason "r")))
+            "two corrections of one assertion: neither wins silently")
+(check-true (for/or ([r (in-list (third (derive (atlas-with '(correct (status draft) (source cane-2007)
+                                                                      (species "Osmia integra") (trait nest)
+                                                                      (overruled (site soil) (material leaf))
+                                                                      (retract) (reason "r"))))))])
+              (regexp-match? #rx"beeatlas#1: is a draft; not applied" r))
+            "a draft correction is reported")
+
+;; A draft's names are joined for the report, so a typo shows before the file is checked.
+(check-true (for/or ([r (in-list (third (derive (replace-file BASE "draft-2020.rktd"
+                                                             '(trait-assertions (source draft-2020) (status draft)
+                                                               (species "Osmia intgera" (nesting cleptoparasitic)))))))])
+              (regexp-match? #rx"draft-2020#1.1: species \"Osmia intgera\" is not in the atlas's taxonomy \\(draft\\)" r))
+            "a draft's misspelled name is reported")
 
 (fails-with #rx"no glossary entry for qualifier maybe"
             (replace-file BASE "cane-2007.rktd"
@@ -303,3 +367,7 @@
 (check-exn #rx"unknown kind" (lambda () (parse-glossary '(glossary (trait t list)))))
 (check-exn #rx"expected \\(region-name" (lambda () (parse-glossary '(glossary (region (pnw near "x"))))))
 (check-exn #rx"defined twice" (lambda () (parse-glossary '(glossary (trait t scalar (a "x") (a "y"))))))
+(check-exn #rx"region pnw is defined twice"
+           (lambda () (parse-glossary '(glossary (region (pnw overlapping "x")) (region (pnw within "y"))))))
+(check-exn #rx"qualifier q is defined twice"
+           (lambda () (parse-glossary '(glossary (qualifier (q "x")) (qualifier (q "y"))))))

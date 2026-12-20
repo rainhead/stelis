@@ -169,13 +169,18 @@
                      (trait-def 'months #f)]
                     [else (error 'glossary "trait ~a: unknown kind ~a (scalar, structured or months)" name kind)]))]
       [(qualifier)
-       (for ([(k v) (in-hash (defs-of 'qualifier (cdr section)))]) (hash-set! qualifiers k v))]
+       (for ([(k v) (in-hash (defs-of 'qualifier (cdr section)))])
+         (when (hash-has-key? qualifiers k)
+           (error 'glossary "qualifier ~a is defined twice" k))
+         (hash-set! qualifiers k v))]
       [(region)
        (for ([e (in-list (cdr section))])
          (unless (and (list? e) (= 3 (length e)) (symbol? (first e))
                       (memq (second e) RELATIONS) (string? (third e)))
            (error 'glossary "expected (region-name ~a \"definition\"), got: ~e"
                   (string-join (map ~a RELATIONS) "|") e))
+         (when (hash-has-key? regions (first e))
+           (error 'glossary "region ~a is defined twice" (first e)))
          (hash-set! regions (first e) (cons (second e) (third e))))]
       [else (error 'glossary "unknown section ~a (trait, qualifier or region)" (car section))]))
   (glossary (hash-copy/immutable traits) (hash-copy/immutable qualifiers)
@@ -290,8 +295,22 @@
   (define children (cddr item))
   (define clause-status
     (if (or (eq? file-status 'draft) (draft-marked? children)) 'draft 'checked))
+  ;; A clause-level (status …) is checked here, not only looked for: a typo such
+  ;; as (status drfat) would otherwise be dropped with the clause fields and the
+  ;; clause published as checked.
+  (define statuses
+    (filter (lambda (c) (and (list? c) (pair? c) (eq? 'status (car c)))) children))
+  (when (> (length statuses) 1)
+    (bad "~s: (status …) is given twice" name))
+  (for ([s (in-list statuses)])
+    (unless (and (= 2 (length s)) (memq (second s) '(draft checked)))
+      (bad "~s: status is draft or checked, got: ~e" name s)))
+  (define atlas-name-forms
+    (filter (lambda (c) (and (list? c) (pair? c) (eq? 'atlas-name (car c)))) children))
+  (when (> (length atlas-name-forms) 1)
+    (bad "~s: give every atlas name in one (atlas-name \"Name\" …)" name))
   (define atlas-names
-    (for/first ([c (in-list children)] #:when (and (list? c) (pair? c) (eq? 'atlas-name (car c))))
+    (for/first ([c (in-list atlas-name-forms)])
       (unless (and (pair? (cdr c)) (andmap string? (cdr c)))
         (bad "~s: (atlas-name \"Name\" …) takes one or more names" name))
       (when (eq? head 'group)
@@ -357,9 +376,9 @@
        (when (null? gens)
          (bad "(~a (generation start end) …) needs at least one generation" trait))
        (values (sort (for/list ([gf (in-list gens)])
-                       (unless (and (= 3 (length gf)) (month? (second gf)) (month? (third gf))
-                                    (<= (second gf) (third gf)))
-                         (bad "(generation start end) takes two months 1-12, start first; got: ~e" gf))
+                       ;; start after end is a season across the new year (11 to 2)
+                       (unless (and (= 3 (length gf)) (month? (second gf)) (month? (third gf)))
+                         (bad "(generation start end) takes two months 1-12; got: ~e" gf))
                        (cons (second gf) (third gf)))
                      < #:key car)
                others)]))
@@ -414,41 +433,63 @@
 ;; The value forms are what follows the trait name in an assertion: a scalar value,
 ;; or property forms, or generations.
 (define MATCH-FIELDS '(cited locator region sex caste qualifier))
+(define CORRECTION-PARTS '(source trait overruled replace retract reason status))
 (define (parse-correction key pos status item g)
+  (define id (item-id key pos))
   (define parts
-    (for/hasheq ([p (in-list (cdr item))])
+    (for/fold ([h (hasheq)]) ([p (in-list (cdr item))])
       (unless (and (list? p) (pair? p) (symbol? (car p)))
-        (bad "correction: expected (part …), got: ~e" p))
-      (values (car p) p)))
+        (bad "correction ~a: expected (part …), got: ~e" id p))
+      (unless (or (memq (car p) CORRECTION-PARTS) (memq (car p) MATCH-FIELDS)
+                  (memq (car p) RANKS) (eq? (car p) 'group))
+        (bad "correction ~a: unknown part ~a (known: ~a, a rank or group, and the matching fields ~a)"
+             id (car p) (string-join (map ~a CORRECTION-PARTS) ", ")
+             (string-join (map ~a MATCH-FIELDS) ", ")))
+      (when (hash-has-key? h (car p))
+        (bad "correction ~a: (~a …) is given twice" id (car p)))
+      (hash-set h (car p) p)))
   (define (need k)
-    (hash-ref parts k (lambda () (bad "correction ~a: missing (~a …)" (item-id key pos) k))))
-  (define src (let ([p (need 'source)]) (if (and (= 2 (length p)) (symbol? (second p))) (second p) (bad "correction: (source key)"))))
+    (hash-ref parts k (lambda () (bad "correction ~a: missing (~a …)" id k))))
+  (define (one k pred what)
+    (define p (need k))
+    (unless (and (= 2 (length p)) (pred (second p)))
+      (bad "correction ~a: expected (~a ~a), got: ~e" id k what p))
+    (second p))
+  (define src (one 'source symbol? "key"))
   (when (eq? src ATLAS-SOURCE)
-    (bad "correction ~a: the atlas's own assertions are edited, not corrected" (item-id key pos)))
+    (bad "correction ~a: the atlas's own assertions are edited, not corrected" id))
+  (define target-parts
+    (for/list ([(k p) (in-hash parts)] #:when (or (memq k RANKS) (eq? k 'group))) p))
+  (unless (= 1 (length target-parts))
+    (bad "correction ~a: name exactly one target, (rank \"Name\") or (group \"Name\")" id))
   (define target
-    (or (for/first ([(k p) (in-hash parts)] #:when (or (memq k RANKS) (eq? k 'group)))
-          (unless (and (= 2 (length p)) (string? (second p)))
-            (bad "correction: (~a \"Name\")" k))
-          (if (eq? k 'group) (list 'group (second p)) (list 'taxon k (second p))))
-        (bad "correction ~a: name its target with (rank \"Name\") or (group \"Name\")" (item-id key pos))))
-  (define trait (let ([p (need 'trait)]) (if (and (= 2 (length p)) (symbol? (second p))) (second p) (bad "correction: (trait name)"))))
+    (let ([p (car target-parts)])
+      (unless (and (= 2 (length p)) (string? (second p)))
+        (bad "correction ~a: expected (~a \"Name\")" id (car p)))
+      (if (eq? (car p) 'group) (list 'group (second p)) (list 'taxon (car p) (second p)))))
+  (define trait (one 'trait symbol? "name"))
   (define (value-of k)
     (define-values (_t v _f) (parse-assertion (cons trait (cdr (need k))) g))
     v)
   (define overruled (value-of 'overruled))
+  (when (and (hash-has-key? parts 'retract) (hash-has-key? parts 'replace))
+    (bad "correction ~a: replace or retract, not both" id))
   (define action
     (cond
-      [(hash-has-key? parts 'retract) 'retract]
+      [(hash-has-key? parts 'retract)
+       (unless (equal? (hash-ref parts 'retract) '(retract))
+         (bad "correction ~a: (retract) takes nothing" id))
+       'retract]
       [(hash-has-key? parts 'replace) (cons 'replace (value-of 'replace))]
-      [else (bad "correction ~a: say (replace …) or (retract)" (item-id key pos))]))
-  (when (and (hash-has-key? parts 'retract) (hash-has-key? parts 'replace))
-    (bad "correction ~a: replace or retract, not both" (item-id key pos)))
-  (define reason
-    (let ([p (need 'reason)]) (if (and (= 2 (length p)) (string? (second p))) (second p) (bad "correction: (reason \"…\")"))))
+      [else (bad "correction ~a: say (replace …) or (retract)" id)]))
+  (define reason (one 'reason string? "\"…\""))
+  ;; the matching fields are checked as an assertion's fields are: a citation is a
+  ;; string, a region or qualifier is in the glossary
   (define match
-    (for/hasheq ([k (in-list MATCH-FIELDS)] #:when (hash-has-key? parts k))
-      (values k (second (hash-ref parts k)))))
-  (correction (item-id key pos) status src target trait match overruled action reason))
+    (parse-fields trait (for/list ([k (in-list MATCH-FIELDS)] #:when (hash-has-key? parts k))
+                          (hash-ref parts k))
+                  g))
+  (correction id status src target trait match overruled action reason))
 
 ;; --- The directory ---------------------------------------------------------------
 
@@ -527,7 +568,11 @@
              (not (eq? (source-file-key file) ATLAS-SOURCE))
              (or (not (tassertion? a-or-what)) (eq? 'checked (tassertion-status a-or-what))))
         (set! errors (cons msg errors))
-        (set! report (cons msg report))))
+        (set! report (cons (if (or (eq? 'draft (source-file-status file))
+                                   (and (tassertion? a-or-what) (eq? 'draft (tassertion-status a-or-what))))
+                               (string-append msg " (draft)")
+                               msg)
+                           report))))
   ;; groups -> member keys
   (define group-members (make-hash)) ; (cons source name) -> (listof key)
   (for* ([f (in-list files)] [gd (in-list (source-file-groups f))])
@@ -558,6 +603,11 @@
   (define-values (retracted replaced correction-report) (resolve-corrections files))
   (set! report (append (reverse correction-report) report))
   (unless (null? errors) (raise-errors (reverse errors)))
+  ;; A draft is joined too, for the report only, so a misspelled name shows up
+  ;; while the file is a draft and not first on the night it is marked checked.
+  (for* ([f (in-list files)] [a (in-list (source-file-assertions f))]
+         #:when (or (eq? 'draft (source-file-status f)) (eq? 'draft (tassertion-status a))))
+    (void (attachment-keys f a)))
   ;; published assertions and their attachments
   (define published ; (listof (list file assertion keys correction))
     (for*/list ([f (in-list files)] #:when (eq? 'checked (source-file-status f))
@@ -630,13 +680,13 @@
   (define errors '())
   (define by-source (for/hasheq ([f (in-list files)]) (values (source-file-key f) f)))
   (define atlas (hash-ref by-source ATLAS-SOURCE #f))
-  (define retracted (make-hasheq))   ; assertion id -> reason
+  (define retracted (make-hasheq))   ; assertion id -> correction
   (define replaced (make-hasheq))    ; assertion id -> correction
-  (for ([c (in-list (if atlas (source-file-corrections atlas) '()))]
-        #:when (eq? 'checked (correction-status c)))
+  (for ([c (in-list (if atlas (source-file-corrections atlas) '()))])
     (define f (hash-ref by-source (correction-source c) #f))
     (define (note! msg) (set! report (cons (format "~a: ~a" (correction-id c) msg) report)))
     (cond
+      [(eq? 'draft (correction-status c)) (note! "is a draft; not applied")]
       [(not f) (note! (format "source ~a is not in the directory; nothing corrected" (correction-source c)))]
       [else
        (define (same-target? a)
@@ -660,9 +710,16 @@
                      "matches no assertion; the source file changed"))]
          [(eq? 'draft (tassertion-status (car matches)))
           (note! (format "targets ~a, which is a draft and unpublished" (tassertion-id (car matches))))]
-         [(eq? 'retract (correction-action c))
-          (hash-set! retracted (tassertion-id (car matches)) c)]
-         [else (hash-set! replaced (tassertion-id (car matches)) c)])]))
+         [else
+          (define target-id (tassertion-id (car matches)))
+          (define earlier (or (hash-ref retracted target-id #f) (hash-ref replaced target-id #f)))
+          (cond
+            [earlier
+             (set! errors (cons (format "~a and ~a both correct ~a; keep one"
+                                        (correction-id earlier) (correction-id c) target-id)
+                                errors))]
+            [(eq? 'retract (correction-action c)) (hash-set! retracted target-id c)]
+            [else (hash-set! replaced target-id c)])])]))
   (unless (null? errors) (raise-errors (reverse errors)))
   (values retracted replaced (reverse report)))
 

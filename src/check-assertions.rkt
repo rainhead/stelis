@@ -5,7 +5,10 @@
 ;; request that adds or edits a fact file, so a transcription error fails the PR
 ;; and not the nightly.
 ;;
-;;   racket -l stelis/check-assertions -- <dir> [--sources]
+;;   racket -l stelis/check-assertions -- [--sources] <dir>
+;;
+;; (Flags come before the directory: racket/cmdline stops reading flags at the
+;; first argument that is not one.)
 ;;
 ;; Reads the glossary and every file, drafts included, and matches the atlas's
 ;; corrections. It prints every error and every report line on stderr, and exits 1
