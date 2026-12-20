@@ -136,6 +136,11 @@ entries are unchanged; what changed is that they need a pull to start.
   record surfaces. Most-specific-wins is still deferred (no real lineage conflicts
   yet; `trait-conflicts` blocks publication the day one appears). Next: type the
   existing edges over these characterizations, then the at-risk closure.
+  **Sourced assertions (st-a7z, ADR 0021) are delivered in the engine:** a fact
+  directory with one file per source, a glossary of scalar, structured and
+  month-range traits, groups, corrections and draft status
+  (`taxon-assertions.rkt`), a theory over assertion identities, and a check
+  command for a project's CI (`check-assertions.rkt`).
 - **Demand-directed evaluation** via magic sets, if/when goal-directedness is
   needed.
 - **Compile-to-TS emission:** specialized projections compiled to small

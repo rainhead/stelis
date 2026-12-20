@@ -33,20 +33,22 @@
     ;; negative control: same genus, no Psithyrus — must inherit nothing
     (lineage "Apidae" "Apinae" "Bombini" "Bombus" #f "Bombus melanopygus"))))
 
-(define assertions
-  (list (assertion 'subfamily "Nomadinae" 'nesting 'cleptoparasitic
-                   "ground-nesting bees, chiefly Andrena" #f)
-        (assertion 'subgenus "Psithyrus" 'nesting 'cleptoparasitic
-                   "other bumble bees" "The host's own workers raise her offspring.")))
+;; Two attachments: assertion identities at the taxa they hold for. What each
+;; assertion SAYS lives outside the theory (taxon-assertions.rkt); the closure
+;; only carries identities, which is what lets two sources say the same thing
+;; and stay two assertions.
+(define attachments
+  '((subfamily:Nomadinae . atlas#1.1)
+    (subgenus:Psithyrus . atlas#2.1)))
 
-(define thy (taxonomy->theory fixture assertions))
-(define rows (inherited-traits thy))
+(define thy (taxonomy->theory fixture attachments))
+(define rows (holdings thy)) ; (subject assertion attachment-key)
 
-(define (traits-of subject)
-  (for/list ([r (in-list rows)] #:when (eq? (inherited-subject r) subject)) r))
+(define (reaching subject)
+  (for/list ([r (in-list rows)] #:when (eq? (first r) subject)) r))
 (define (sole subject)
-  (define ts (traits-of subject))
-  (check-equal? (length ts) 1 (format "~a should carry exactly one derived trait" subject))
+  (define ts (reaching subject))
+  (check-equal? (length ts) 1 (format "~a should be reached by exactly one assertion" subject))
   (first ts))
 
 ;; --- Sparse lineages still form one unbroken chain -----------------------------
@@ -61,52 +63,55 @@
 
 ;; --- Inheritance: unbounded depth, through the gap ------------------------------
 
-(define bella (sole '|species:Nomada bella|))
-(check-equal? (inherited-value bella) 'cleptoparasitic)
-(check-equal? (inherited-source bella) 'subfamily:Nomadinae
+(check-equal? (sole '|species:Nomada bella|) '(|species:Nomada bella| atlas#1.1 subfamily:Nomadinae)
               "3 ranks up, across an absent subgenus — the closure, not a 1-level join")
-(check-equal? (inherited-source-rank bella) 'subfamily
-              "the asserting node's RANK rides on the derived fact (most-specific-wins, later)")
-(check-equal? (inherited-source-name bella) "Nomadinae")
-
-(check-equal? (inherited-source (sole '|species:Epeolus minimus|)) 'subfamily:Nomadinae
+(check-equal? (third (sole '|species:Epeolus minimus|)) 'subfamily:Nomadinae
               "…and 4 ranks up through a present subgenus: depth is not fixed")
 
 ;; --- Inheritance from a LOW rank, and only within its lineage -------------------
 
-(define insularis (sole '|species:Bombus insularis|))
-(check-equal? (inherited-source insularis) 'subgenus:Psithyrus
+(check-equal? (sole '|species:Bombus insularis|) '(|species:Bombus insularis| atlas#2.1 subgenus:Psithyrus)
               "an assertion one rank up reaches its species too")
-(check-equal? (inherited-source-rank insularis) 'subgenus)
-
-(check-equal? (traits-of '|species:Bombus melanopygus|) '()
-              "a sibling species outside the asserting subgenus inherits NOTHING (closed world)")
-(check-equal? (traits-of 'subfamily:Apinae) '()
-              "…and the trait never travels UP: Apinae is not cleptoparasitic")
+(check-equal? (reaching '|species:Bombus melanopygus|) '()
+              "a sibling species outside the asserting subgenus is reached by NOTHING (closed world)")
+(check-equal? (reaching 'subfamily:Apinae) '()
+              "…and an assertion never travels UP: Apinae is not cleptoparasitic")
 
 ;; --- The assertion holds at its own taxon (reflexive) ---------------------------
 
-(define nomadinae (sole 'subfamily:Nomadinae))
-(check-equal? (inherited-source nomadinae) 'subfamily:Nomadinae
-              "the asserting taxon carries the trait itself, sourced to itself")
+(check-equal? (sole 'subfamily:Nomadinae) '(subfamily:Nomadinae atlas#1.1 subfamily:Nomadinae)
+              "the attaching taxon is reached itself, through itself")
 
-;; --- Everything the two assertions reach ----------------------------------------
+;; --- Everything the two attachments reach ---------------------------------------
 
-(check-equal? (sort (map (lambda (r) (symbol->string (inherited-subject r))) rows) string<?)
+(check-equal? (sort (map (lambda (r) (symbol->string (first r))) rows) string<?)
               (sort (list "species:Nomada bella" "species:Epeolus minimus"
                           "species:Bombus insularis"
                           "subfamily:Nomadinae" "tribe:Nomadini" "tribe:Epeolini"
                           "genus:Nomada" "genus:Epeolus" "subgenus:Argyroselenis"
                           "subgenus:Psithyrus")
                     string<?)
-              "two assertions characterize the whole subtree beneath them — and nothing else")
+              "two attachments characterize the whole subtree beneath them — and nothing else")
+
+;; --- One assertion attached at two taxa (a group) -------------------------------
+
+(define grouped
+  (holdings (taxonomy->theory fixture '((genus:Nomada . lit#1.1) (genus:Epeolus . lit#1.1)))))
+(check-equal? (map first (filter (lambda (r) (eq? 'lit#1.1 (second r))) grouped))
+              '(genus:Epeolus genus:Nomada |species:Epeolus minimus| |species:Nomada bella|
+                subgenus:Argyroselenis)
+              "one identity attached at two taxa reaches both subtrees")
+
+;; --- Attachments at taxa the taxonomy lacks are skipped here ---------------------
+
+(check-equal? (holdings (taxonomy->theory fixture '((subfamily:Xylocopinae . lit#1.1)))) '()
+              "the caller resolves names and reports misses; the theory just skips them")
 
 ;; --- Determinism (a day-one property, DESIGN) -----------------------------------
 
-(check-equal? (inherited-traits (taxonomy->theory fixture assertions)) rows
-              "same taxonomy + assertions ⇒ same derived rows, same order")
-(check-equal? (inherited-traits (taxonomy->theory (reverse fixture) (reverse assertions)))
-              rows
+(check-equal? (holdings (taxonomy->theory fixture attachments)) rows
+              "same taxonomy + attachments ⇒ same rows, same order")
+(check-equal? (holdings (taxonomy->theory (reverse fixture) (reverse attachments))) rows
               "…independent of the order the facts were asserted in")
 
 ;; --- Homonyms are an error, not a silent mis-graft -------------------------------
@@ -132,20 +137,13 @@
 (check-equal? (taxon-parent melecta) 'tribe:Melectini
               "a rank gap resolves to the MOST SPECIFIC parent, not an error")
 
-;; …and the trait still descends through the repaired chain to BOTH species
-(define gapped-rows
-  (inherited-traits
-   (taxonomy->theory gapped (list (assertion 'tribe "Melectini" 'nesting 'cleptoparasitic
-                                             "digger bees" #f)))))
-(check-equal? (sort (for/list ([r (in-list gapped-rows)]
-                               #:when (eq? 'species (taxon-rank
-                                                     (findf (lambda (t) (eq? (taxon-key t)
-                                                                             (inherited-subject r)))
-                                                            gapped))))
-                      (symbol->string (inherited-subject r)))
+;; …and an assertion still descends through the repaired chain to BOTH species
+(check-equal? (sort (for/list ([r (in-list (holdings (taxonomy->theory gapped '((tribe:Melectini . a#1.1)))))]
+                               #:when (regexp-match? #rx"^species:" (symbol->string (first r))))
+                      (symbol->string (first r)))
                     string<?)
               '("species:Melecta pacifica" "species:Melecta separata")
-              "…and the gapped row's species still inherits — the chain was not broken")
+              "…and the gapped row's species is still reached — the chain was not broken")
 
 ;; the order the rows arrive in must not change the outcome
 (check-equal? (taxon-parent
@@ -156,118 +154,51 @@
               'tribe:Melectini
               "…whichever order the gapped and complete rows arrive in")
 
-;; --- Conflicts: none yet, and detected when they arrive --------------------------
+;; --- Conflicts and prose read the atlas's rows --------------------------------
+;; `inherited' is the atlas's own scalar assertions as they reach a taxon, built by
+;; taxon-assertions.rkt's atlas-view. These tests build the rows by hand.
 
-(check-equal? (trait-conflicts rows) '()
+(define (row subject value source rank name)
+  (inherited subject 'nesting value source rank name))
+(define bella (row '|species:Nomada bella| 'cleptoparasitic 'subfamily:Nomadinae 'subfamily "Nomadinae"))
+(define nomadinae (row 'subfamily:Nomadinae 'cleptoparasitic 'subfamily:Nomadinae 'subfamily "Nomadinae"))
+(define insularis (row '|species:Bombus insularis| 'cleptoparasitic 'subgenus:Psithyrus 'subgenus "Psithyrus"))
+
+(check-equal? (trait-conflicts (list bella nomadinae insularis)) '()
               "the real cuckoo lineages are disjoint — defeasible override stays deferred")
-
-(define conflicted
-  (inherited-traits
-   (taxonomy->theory fixture
-                     (cons (assertion 'genus "Nomada" 'nesting 'ground #f #f)
-                           assertions))))
-(define cs (trait-conflicts conflicted))
-(check-equal? (length cs) 2
-              "a lower assertion disagreeing with a higher one conflicts at Nomada AND every taxon below it")
-(check-equal? (first (first cs)) 'genus:Nomada)
-(check-equal? (sort (map (lambda (r) (symbol->string (inherited-source r))) (third (first cs)))
-                    string<?)
+(define cs (trait-conflicts (list bella (row '|species:Nomada bella| 'ground 'genus:Nomada 'genus "Nomada"))))
+(check-equal? (length cs) 1)
+(check-equal? (sort (map (lambda (r) (symbol->string (inherited-source r))) (third (first cs))) string<?)
               '("genus:Nomada" "subfamily:Nomadinae")
-              "…and the conflict names both claimants, so most-specific-wins can be decided on data")
+              "…and a conflict names both claimants, so most-specific-wins can be decided on data")
 
 ;; --- Prose: the published half ---------------------------------------------------
 ;; The composed sentence carries only what is SPECIFIC — the proof, the hosts, any
 ;; particular note. What "cleptoparasitic" MEANS is deliberately absent: that lives
 ;; in the glossary and is rendered once per page, not restated per species.
 
-(define ix (assertion-index assertions))
-(check-equal? (explanation-string bella "Nomada bella" ix)
+(check-equal? (explanation-string bella "Nomada bella" "ground-nesting bees, chiefly Andrena" #f)
               (string-append "Nomada bella is cleptoparasitic, inherited from the "
                              "subfamily Nomadinae. It parasitizes ground-nesting "
                              "bees, chiefly Andrena.")
               "proof + hosts; no definition of the term")
-(check-equal? (explanation-string nomadinae "Nomadinae" ix)
+(check-equal? (explanation-string nomadinae "Nomadinae" "ground-nesting bees, chiefly Andrena" #f)
               "Nomadinae is cleptoparasitic. It parasitizes ground-nesting bees, chiefly Andrena."
               "a trait asserted AT a taxon is not 'inherited from' anywhere")
-(check-equal? (explanation-string insularis "Bombus insularis" ix)
+(check-equal? (explanation-string insularis "Bombus insularis" "other bumble bees"
+                                  "The host's own workers raise her offspring.")
               (string-append "Bombus insularis is cleptoparasitic, inherited from the "
                              "subgenus Psithyrus. It parasitizes other bumble bees. "
                              "The host's own workers raise her offspring.")
               "an optional note appends only where a lineage has something particular")
-(check-equal? (explanation-string bella "Nomada bella" (hash))
+(check-equal? (explanation-string bella "Nomada bella" #f #f)
               "Nomada bella is cleptoparasitic, inherited from the subfamily Nomadinae."
-              "…and with no assertion prose at all, the proof alone still reads as a sentence")
+              "…and with no hosts or note, the proof alone still reads as a sentence")
 
 ;; A checklist carries genus-level records as species-rank rows, so a node can
 ;; inherit from another node PUBLISHED UNDER THE SAME NAME. Comparing keys alone
 ;; produces "Stelis is cleptoparasitic, inherited from the genus Stelis."
-(define stelis-fixture
-  (merge-taxa (lineage "Megachilidae" "Megachilinae" "Anthidiini" "Stelis" #f "Stelis")))
-(define stelis-rows
-  (inherited-traits
-   (taxonomy->theory stelis-fixture
-                     (list (assertion 'genus "Stelis" 'nesting 'cleptoparasitic #f #f)))))
-(define stelis-record
-  (findf (lambda (r) (eq? 'species:Stelis (inherited-subject r))) stelis-rows))
-(check-equal? (explanation-string stelis-record "Stelis" (hash))
+(check-equal? (explanation-string (row 'species:Stelis 'cleptoparasitic 'genus:Stelis 'genus "Stelis")
+                                  "Stelis" #f #f)
               "Stelis is cleptoparasitic."
               "two nodes published under one name are one taxon to a reader — no self-reference")
-
-;; --- The fact file's shape --------------------------------------------------------
-
-(define (parse-both datum)
-  (define-values (g a) (parse-fact-file datum))
-  (list g a))
-
-(define parsed
-  (parse-both '(taxon-traits
-                (glossary (cleptoparasitic "A cuckoo bee."))
-                (traits (subfamily "Nomadinae"
-                          (nesting cleptoparasitic (hosts "Andrena")))))))
-(check-equal? (hash-ref (first parsed) 'cleptoparasitic) "A cuckoo bee."
-              "the glossary defines a VALUE once, for every species that carries it")
-(check-equal? (second parsed)
-              (list (assertion 'subfamily "Nomadinae" 'nesting 'cleptoparasitic "Andrena" #f)))
-
-(check-equal? (length (second (parse-both
-                               '(taxon-traits
-                                 (glossary (cleptoparasitic "x") (ground "y"))
-                                 (traits (subfamily "Nomadinae"
-                                           (nesting cleptoparasitic (hosts "a"))
-                                           (sociality ground (note "b"))))))))
-              2 "several traits may be asserted at one taxon")
-
-;; hosts and note are both OPTIONAL and order-independent — a clause with neither
-;; is legitimate (the trait alone is the claim).
-(check-equal? (second (parse-both '(taxon-traits (glossary (cleptoparasitic "x"))
-                                                 (traits (genus "Stelis" (nesting cleptoparasitic))))))
-              (list (assertion 'genus "Stelis" 'nesting 'cleptoparasitic #f #f)))
-(check-equal? (second (parse-both
-                       '(taxon-traits (glossary (cleptoparasitic "x"))
-                                      (traits (genus "Stelis"
-                                                (nesting cleptoparasitic (note "n") (hosts "h")))))))
-              (list (assertion 'genus "Stelis" 'nesting 'cleptoparasitic "h" "n")))
-
-;; An asserted value with no glossary entry would publish a bare word — the whole
-;; point of moving the definition out of the clauses is that it is said SOMEWHERE.
-(check-exn #rx"no glossary entry for value cleptoparasitic"
-           (lambda () (parse-fact-file
-                       '(taxon-traits (traits (subfamily "Nomadinae" (nesting cleptoparasitic)))))))
-(check-exn #rx"unknown rank"
-           (lambda () (parse-fact-file '(taxon-traits (traits (clade "Anthophila"))))))
-(check-exn #rx"expected a \\(taxon-traits" (lambda () (parse-fact-file '(traits))))
-(check-exn #rx"unknown section"
-           (lambda () (parse-fact-file '(taxon-traits (notes (a "b"))))))
-(check-exn #rx"expected \\(hosts"
-           (lambda () (parse-fact-file
-                       '(taxon-traits (glossary (cleptoparasitic "x"))
-                                      (traits (genus "Stelis" (nesting cleptoparasitic (why "no"))))))))
-
-;; --- Assertions that name no local taxon are reported, never silently dropped ----
-
-(check-equal? (map assertion-name
-                   (unresolved-assertions
-                    fixture
-                    (cons (assertion 'subfamily "Xylocopinae" 'nesting 'wood #f #f) assertions)))
-              '("Xylocopinae"))
-(check-equal? (unresolved-assertions fixture assertions) '())
