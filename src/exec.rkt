@@ -249,6 +249,10 @@
   (on-peak pk)
   (thread-wait t-out)
   (thread-wait t-err)
+  ;; The pumps read to end-of-file, but reaching it does not close a pipe: without
+  ;; these, every task run leaves two descriptors open (st-ovu).
+  (close-input-port out)
+  (close-input-port err)
   status)
 
 ;; prune-keys! : path-string (listof string) -> void
