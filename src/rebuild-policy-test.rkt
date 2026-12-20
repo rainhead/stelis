@@ -190,14 +190,5 @@
 (check-exn #rx"not a task"
            (lambda () (check-partial-tasks (graph-with) '(nonesuch))))
 
-;; --- the real graph ----------------------------------------------------------------
-;; The property that actually protects production: beeatlas's declared
-;; partial-capable tasks pass, and notes-harvest resolves to the identity arm with
-;; the template its artifact declares.
-(let ()
-  (local-require "beeatlas.rkt")
-  (check-not-exn (lambda () (check-partial-tasks beeatlas-graph beeatlas-partial-tasks))
-                 "the authored graph is a shape partial rebuilds can express")
-  (check-equal? (removal-policy beeatlas-graph 'notes-harvest 'notes-store.db)
-                '(prune . "{}.json")
-                "notes-harvest still prunes, with the template beeatlas.rkt declares"))
+;; beeatlas's declared partial tasks are checked against its real graph in
+;; beeatlas's stelis/graph-engine-test.rkt, where the graph lives (st-6lr).

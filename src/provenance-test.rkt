@@ -16,8 +16,7 @@
          "explain.rkt"
          "trace.rkt"
          "history.rkt"
-         "provenance-datalog.rkt"
-         "beeatlas.rkt")
+         "provenance-datalog.rkt")
 
 ;; frontier of an explanation list: tasks that run or are conditional
 (define (frontier exps)
@@ -87,20 +86,8 @@
        [thy (cross-check g exps "all cached")])
   (check-equal? (datalog-stale-tasks thy) (set) "an entirely fresh suffix"))
 
-;; --- The real graph -----------------------------------------------------------
-
-;; Decisions computed by the real cache layer (stub resolve, throwaway cache
-;; dir — nothing executes), then the same invariant on all 21 beeatlas tasks.
-(define-runtime-path here "provenance-test.rkt")
-(let*-values ([(ordered pruned) (plan beeatlas-graph 'occurrences.db)])
-  (define an-existing-file (path->string here))
-  (define env
-    (make-build-env (lambda (a _export-dir)
-                      (case a [(occurrences.parquet taxa.csv.gz) an-existing-file] [else #f]))
-                    #f
-                    "/nonexistent-cache-dir"))
-  (define exps (plan-explanations beeatlas-graph ordered env))
-  (void (cross-check beeatlas-graph exps "beeatlas occurrences.db plan")))
+;; The same invariant on beeatlas's real graph runs in beeatlas's
+;; stelis/graph-engine-test.rkt, where the graph lives (st-6lr).
 
 ;; --- History projection (st-sds) ----------------------------------------------
 

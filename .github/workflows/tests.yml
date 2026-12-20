@@ -8,10 +8,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-26.04
-    # The build clock (ADR 0004) normally reads the beeatlas checkout's git
-    # committer date, which CI has no checkout for. beeatlas-source-date-epoch
-    # short-circuits on a numeric SOURCE_DATE_EPOCH — the documented override for
-    # other hosts — so pin one and the graph never shells git.
+    # The build clock (ADR 0004): a project's clock short-circuits on a numeric
+    # SOURCE_DATE_EPOCH, the documented override, so pin one and no test shells
+    # git for a commit date.
     env:
       SOURCE_DATE_EPOCH: '1700000000'
     steps:
@@ -45,7 +44,7 @@ jobs:
       # PINNED, and the pin is load-bearing twice over. It is a downloaded binary, so
       # the sha256 is the same supply-chain discipline as SHA-pinning an action (no
       # third-party action to trust here — this is a plain fetch). And the version is
-      # itself under test: comments in fan-out-key.rkt and taxon-derive.rkt assert how
+      # itself under test: comments in fan-out-key.rkt (and beeatlas's taxon-derive.rkt) assert how
       # THIS CLI renders SQL NULL and casts to VARCHAR in -list output ("checked on
       # 1.5.5 and 2.0.0"). Pinning turns those from remarks into something a bump has
       # to re-verify, rather than a silent drift under a floating `latest`. The
@@ -69,13 +68,12 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/duckdb" --version
 
-      # The suite is hermetic and undemanding: pure-core units over synthetic graphs
-      # plus integration checks against the in-repo beeatlas graph. No network and no
-      # external checkout.
+      # The suite is hermetic and undemanding: pure-core units over synthetic graphs.
+      # No network and no external checkout. No project's graph lives here (ADR
+      # 0020); each project tests its graph in its own CI against the image it pins.
       #
       # What still self-skips here needs a beeatlas CHECKOUT, and deliberately stays
-      # skipped: the integration suites want a populated reference EXPORT_DIR, and
-      # notes-digest-contract-test stands up beeatlas's REAL SQLAlchemy models under
+      # skipped: notes-digest-contract-test stands up beeatlas's REAL SQLAlchemy models under
       # uv to catch DRIFT between the two repos. Standing that one up on fixture data
       # we authored would test our mirror against our own copy of what it mirrors —
       # green exactly when a field added on the beeatlas side should turn it red. Its
