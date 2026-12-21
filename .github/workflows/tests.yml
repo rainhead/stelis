@@ -71,12 +71,5 @@ jobs:
       # The suite is hermetic and undemanding: pure-core units over synthetic graphs.
       # No network and no external checkout. No project's graph lives here (ADR
       # 0020); each project tests its graph in its own CI against the image it pins.
-      #
-      # What still self-skips here needs a beeatlas CHECKOUT, and deliberately stays
-      # skipped: notes-digest-contract-test stands up beeatlas's REAL SQLAlchemy models under
-      # uv to catch DRIFT between the two repos. Standing that one up on fixture data
-      # we authored would test our mirror against our own copy of what it mirrors —
-      # green exactly when a field added on the beeatlas side should turn it red. Its
-      # home is a host that has both repos (see st-7lm), not here.
       - name: Run tests
         run: raco test src/*-test.rkt

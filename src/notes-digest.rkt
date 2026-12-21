@@ -27,9 +27,10 @@
 ;; rides the existing per-key observation / delta machinery unchanged.
 ;;
 ;; This query MIRRORS beeatlas notes_harvest.export_notes (the join, the
-;; status='approved' filter, the hashed field list). notes-digest-contract-test.rkt
-;; ties the two against the REAL models + harvest so a change on either side that
-;; drifted the digest from the artifact it addresses fails a test (st-whm).
+;; status='approved' filter, the hashed field list). A contract test once ran the
+;; REAL models + harvest against this query so drift on either side failed (st-whm);
+;; it was removed when beeatlas dropped its notes store (ADR 0051, st-55d0), so
+;; nothing now ties this query to a live harvest.
 ;;
 ;; Built on the shared read-only DuckDB runner (duckdb.rkt) via its SQLite scanner
 ;; (ATTACH ... TYPE sqlite, READ_ONLY), reusing relation-digest's order-independent
