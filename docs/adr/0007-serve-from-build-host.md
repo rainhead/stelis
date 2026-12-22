@@ -343,12 +343,13 @@ one of those publishes, and would then explain a page by the wrong build.
    depends on it, and the site build makes the bundle itself. Model Y's decision #1 stands
    again, no longer provisional.
 
-2. **beeatlas's data files are recorded by species.** The project declares, for a file the
-   build derives, how to split its rows by a key, and the engine records each key's digest
-   and row count when a task writes the file. This is ADR 0016's record of a relation by
-   key, applied to a file. The first files are the ones between dbt and the species page:
-   `occurrences.parquet` and `species.parquet`, their `@export` copies, and `species.json`,
-   all by `canonical_name`.
+2. **Two files are recorded by species: `occurrences.parquet` and `species.parquet`, as dbt
+   writes them.** A project may declare how to split the rows of a file the build derives by
+   a key, and the engine then records each key's digest and row count when a task writes the
+   file. This is ADR 0016's record of a relation by key, applied to a file. Everything a
+   species page shows about its records is derived from these two, so they are the one place
+   to ask. `--history occurrences.parquet` then lists which species changed in each build,
+   and `--history 'occurrences.parquet:andrena sulcata'` says when that one last did.
 
 3. **For a file the build derives, the per-key record is never its identity.** Whether the
    file changed is still decided by its bytes. Today a file with keys is addressed by the
@@ -359,40 +360,51 @@ one of those publishes, and would then explain a page by the wrong build.
    an `authoritative` file is addressed by its keys, a `derived` one by its bytes. This is
    ADR 0016's decision 4, carried over to files.
 
-4. **The project may say which keys mean the same thing, and the engine compares.** An
-   answer today lists every key that moved in an input, so a night that adds records for
-   forty species names all forty under each map (st-61r). A project may supply a function
-   from an artifact and a key to an identifier: beeatlas's would send both
-   `species-maps:Andrena/sulcata.svg` and `occurrences.parquet:andrena sulcata` to the same
-   species. Where both sides have an identifier, `--history` follows the matching key. It
-   also says how many other keys moved, and when the matching key did *not* move it says
-   that outright, since that is often the answer. Where there is no identifier, as for a
-   genus map drawn from many species, every moved key is listed as now. The engine only
-   tests two identifiers for equality, so it still holds no beeatlas name, which was the
-   objection in beeatlas ADR 0017.
+4. **An answer gives row counts, and follows an input only when few of its keys moved.**
+   Each recorded value is already a digest and a count, and "rows 18 → 22" tells a reader
+   something that two abbreviated digests do not. The limit is needed because the walk does
+   not stop at dbt: `dbt-build` reads tables recorded by column, so it carries on through
+   every column of every loader. Tried on the nightly's own history, with a made-up species
+   key on `dbt-build`'s real records, one answer ran to 3,307 lines. When an input with more
+   than three moved keys is given as a count instead ("53 of 67 keys moved"), the longest of
+   the same fourteen answers is 48 lines. The limit applies to every project, and shortens
+   the 1,373-line salishsea answer that st-61r reports.
 
-5. **An answer gives the row counts.** Each recorded value is already a digest and a count.
-   "Rows 18 → 22" tells a reader something, and two abbreviated digests do not.
-
-With these, the question above would be answered along these lines (a mock-up: the counts
-are real, but they are the difference between two exports, not one build):
+An answer would begin like this (a mock-up: the counts are real, but they are the
+difference between two exports, not one build):
 
 ```
-species-maps:Andrena/sulcata.svg — changed at build 49
-    by species-maps — inputs changed: occurrences.parquet@export, species.parquet@export
-  ⤷ occurrences.parquet@export:andrena sulcata — changed at build 49, rows 18 → 22
-      (and 40 other keys moved)
+occurrences.parquet:andrena sulcata — changed at build 49, rows 18 → 22
+    by dbt-build — inputs changed: ecdysis_data, inat_expert_data, waba_data, …
+      · inat_expert_data: 53 of 67 keys moved
+      · waba_data: 35 of 35 keys moved
 ```
+
+### Left for later: following one species from file to file
+
+`--history species-maps:Andrena/sulcata.svg` will still say only that the parquet files
+changed. The engine does not know that the map and the row group are the same species, and
+beeatlas ADR 0017 keeps it from learning beeatlas's names. A project could supply a function
+from an artifact and a key to an identifier, and the engine could compare the results.
+
+That is not decided here, because the question can be asked of `occurrences.parquet`
+directly and the answer covers every page and map drawn from it. Take it up if asking twice
+turns out to be a nuisance in practice. It would also need the export directory passed to
+the project's key reader, which today gets only an artifact's name.
 
 ### What this gives up
 
 - **No record of the page itself.** A page that changed because a template, a photo or a
   note changed is not in Stelis's history. Those are all files in beeatlas's repository, so
   git has the change, but nothing joins the two histories into one answer.
-- **The answer stops at dbt.** `dbt-build` reads the loaders' tables, which are recorded by
-  column, and a relation has one or the other (ADR 0016, decision 2). So the answer says
-  which build changed a species' rows and how many it has, not which Ecdysis or iNaturalist
-  record arrived. Splitting `dbt-build` into a node per model (st-1hi.5) is the way further.
+- **It does not name the record that arrived.** The answer says which build changed a
+  species' rows and how many it has, and which loader tables changed, not which Ecdysis or
+  iNaturalist record was new. The loaders' tables are recorded by column, and a relation has
+  one or the other (ADR 0016, decision 2). Splitting `dbt-build` into a node per model
+  (st-1hi.5) would narrow it.
+- **When code changed in the same build, only the code is named.** A task whose code and
+  data both changed records the code as its reason. `dbt-build` ran for that reason in 12 of
+  68 recorded runs. The build and the row counts are still right on those builds.
 - **beeatlas keeps its own build receipt and its bundle check.** The 2026-08-01 amendment
   made retiring them the test of success. That followed from owning the render, and goes
   with it. Its third duplicate, the environment variable that scoped a render to some
@@ -400,14 +412,18 @@ species-maps:Andrena/sulcata.svg — changed at build 49
 
 ### Evidence that the per-species record is worth having
 
-- **It moves only when the species' records do.** Of the 807 names in both exports, 445
+- **Most species do not move when the file does.** Of the 807 names in both exports, 445
   have the same digest seven weeks apart. No column of `occurrences.parquet` is regenerated
   on every build, which would have made every species look changed every night.
 - **It is cheap to compute.** Digesting all 837 names in the current `occurrences.parquet`
-  took 0.05 s on the machine that runs the nightly.
+  took 0.2 s on the machine that runs the nightly.
 - **Not measured yet:** how much each night adds to the state directory, which is 18 MB
-  after 89 builds and is backed up nightly. Measure it over a few nights before adding
-  places and collectors, which would be recorded the same way.
+  after 89 builds and is backed up nightly. Measure it before recording anything else this
+  way, such as places or collectors.
+
+Two things a reader of the answers should know. Rows with no species name (14,665 today) are
+recorded under an empty key. And the digest uses DuckDB's own hash, so a DuckDB upgrade may
+move every species at once; the row counts, unchanged, are what will show it.
 
 ### What would reopen the render
 
