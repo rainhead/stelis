@@ -874,8 +874,9 @@
   ;;   0 + silence — nothing moved (the producer cache-skipped, or re-produced
   ;;                 byte-identical content). A targeted rebuild of zero keys is
   ;;                 correct and is the point of early cutoff.
-  ;;   1 + reason — no basis for an answer. The caller must fall back to a FULL
-  ;;                rebuild, never to the empty set.
+  ;;   1 + reason — no basis for an answer, or a derived file, whose keys can stand
+  ;;                still while it changes (keys-cover-changes?). The caller must fall
+  ;;                back to a FULL rebuild, never to the empty set.
   [(eq? (mode) 'moved-keys)
    (define last-number (history-last-number stelis-state))
    (unless last-number
@@ -900,6 +901,10 @@
      [(eq? d 'no-basis)
       (eprintf "~a — first recorded production (build ~a): every key is new, which is not a delta. Rebuild in full.~a\n"
                name last-number (horizon-note))
+      (exit 1)]
+     [(not (keys-cover-changes? G name))
+      (eprintf "~a — ~a, but a derived file can also change by the order of its rows, which no key shows. Rebuild in full.\n"
+               name (key-delta->string d))
       (exit 1)]
      [else
       (for ([k (in-list (key-delta-moved d))]) (displayln k))
@@ -1023,7 +1028,8 @@
    ;; A missing report is the cautious answer by design (st-3un).
    (when (and (report-dir) (zero? yielded))
      (write-build-report! (report-dir) stelis-state
-                          (and name (hash-ref (graph-artifacts G) name #f) name)))
+                          (and name (hash-ref (graph-artifacts G) name #f) name)
+                          #:keys-cover? (and name (keys-cover-changes? G name))))
    ;; st-9rf: refresh the operator build log AFTER the append, so the page
    ;; describes the build that just finished — records and all, failures
    ;; included (partial success is exactly what an operator page is for).

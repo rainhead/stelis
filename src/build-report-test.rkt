@@ -66,6 +66,13 @@
   (check-equal? m '("genus/Apis.svg" "genus/Bombus.svg" "genus/Osmia.svg")
                 "removed + changed + added, as --moved-keys prints them"))
 
+(test-case "a target whose keys can stand still while it changes: no moved-keys file"
+  (clear-build-report! report)
+  (write-build-report! report state 'species-maps #:keys-cover? #f)
+  (define-values (b m) (read-report report))
+  (check-equal? b "2 200")
+  (check-false m "the caller must rebuild in full, not just the keys that show"))
+
 (test-case "a build of the whole graph reports its number and no moved keys"
   (clear-build-report! report)
   (write-build-report! report state #f)

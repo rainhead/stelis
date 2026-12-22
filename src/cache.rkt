@@ -39,6 +39,7 @@
          input-snapshot
          input-store-snapshot
          artifact-key-parts
+         keys-cover-changes?
          reset-dir-observations!
          env-dir-exclusions
          build-env-resolve-dir-exclusions
@@ -506,14 +507,12 @@
     [(and a (eq? (artifact-kind a) 'token))
      (and cache-dir (token-address g in cache-dir))]
     [else
-     ;; A file the build DERIVES keeps its bytes as its address, even when the project
-     ;; also records it by key (st-hdm): the keys' digests are summed over rows, so the
-     ;; same rows in another order would read as unchanged, and a task that depends on
-     ;; the order would be skipped on a file that differs. It is also what its producer
+     ;; A file the build derives keeps its bytes as its address even when the project
+     ;; records it by key (keys-cover-changes?). The bytes are also what its producer
      ;; records (observe-output), so a consumer's cache entry names a digest the history
      ;; has a key map for. A STORE is the other way round: see resolve-store-keys.
      (define keys (and resolve-store-keys
-                       (not (and a (eq? 'derived (artifact-provenance a))))
+                       (keys-cover-changes? g in)
                        (resolve-store-keys in)))
      (cond
        [keys (keyed-block-digest keys)]
@@ -603,6 +602,18 @@
      (or (and rsk (rsk a)) (and rrc (rrc a)))]
     [(file) (let ([rsk (build-env-resolve-store-keys env)]) (and rsk (rsk a)))]
     [else #f]))
+
+;; keys-cover-changes? : graph symbol -> boolean
+;; Does this artifact's per-key map move whenever the artifact does? Not for a 'file the
+;; build DERIVES (st-hdm): its keys' digests are summed over rows, so the same rows in
+;; another order move no key, and a task may depend on the order. Such a map says which
+;; keys' rows changed, for a reader. It may not stand for the file: not as its address
+;; (input-hash), and not as the list of what to rebuild (partial-run-deltas,
+;; --moved-keys, the build report). A relation has no order; a 'dir's keys are its
+;; files' own hashes; a store IS its rows.
+(define (keys-cover-changes? g name)
+  (define a (hash-ref (graph-artifacts g) name #f))
+  (not (and a (eq? 'file (artifact-kind a)) (eq? 'derived (artifact-provenance a)))))
 
 ;; observe-output : artifact symbol build-env?
 ;;   -> (or/c (cons string (or/c (listof (cons string string)) #f)) #f)

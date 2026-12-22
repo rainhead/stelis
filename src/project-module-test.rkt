@@ -14,7 +14,10 @@
          racket/port
          racket/string
          racket/system
-         racket/runtime-path)
+         racket/runtime-path
+         "history.rkt"
+         "model.rkt"
+         "trace.rkt")
 
 (define-runtime-path main-rkt "main.rkt")
 (define-runtime-path with-this-engine "../scripts/with-this-engine.sh")
@@ -53,6 +56,29 @@
   (define-values (out err code) (cli "--project" (path->string module-file) "out"))
   (check-equal? code 0 (string-append "loads: " err))
   (check-true (regexp-match? #rx"1\\. pack" out) "the module's graph is the one planned")
+
+  ;; `--history out:` asks about the rows with no key (st-hdm), and `--moved-keys` will
+  ;; not answer for a derived file, whose keys can stand still while it changes: its
+  ;; caller must rebuild in full. The history is written here, as a build would leave it.
+  (define state (build-path tmp "state"))
+  (define tiny
+    (build-graph (list (make-task 'pack 'transform #:inputs '(raw) #:outputs '(out)))
+                 (list (make-artifact 'raw 'file #:provenance 'upstream) (make-artifact 'out 'file))))
+  (for ([keys (in-list '((("" . "1:5") ("osmia" . "1:2")) (("" . "2:7") ("osmia" . "1:2"))))])
+    (void (history-append! state 'out tiny "0" #:project 'tiny
+                           (list (trace-record 'pack #f #f 'ok '() #f (list (cons 'out "h"))
+                                               (list (cons 'out keys)) '())))))
+  (define (asked . args)
+    (parameterize ([current-environment-variables (environment-variables-copy (current-environment-variables))])
+      (putenv "STELIS_STATE_DIR" (path->string state))
+      (apply cli "--project" (path->string module-file) args)))
+  (define-values (history-out history-err history-code) (asked "--history" "out:"))
+  (check-equal? history-code 0 history-err)
+  (check-true (regexp-match? #rx"out: — changed at build 2, rows 5 → 7" history-out) history-out)
+  (define-values (moved-out moved-err moved-code) (asked "--moved-keys" "out"))
+  (check-equal? moved-code 1 "no list of keys to rebuild from")
+  (check-equal? moved-out "" "and nothing a script could mistake for one")
+  (check-true (regexp-match? #rx"Rebuild in full" moved-err) moved-err)
 
   ;; a path that is not a module, and a module without `project', are refused by name
   (define-values (_o2 err2 code2) (cli "--project" (path->string (build-path tmp "missing.rkt")) "out"))

@@ -4,7 +4,8 @@
 ;; by species. Two promises, end to end through run-plan and a real history:
 ;;   - the record is an observation. The file's address stays its bytes, so a file with
 ;;     the same rows in another order still reruns what reads it — its keys, whose
-;;     digests sum over rows, cannot see the difference;
+;;     digests sum over rows, cannot see the difference — and a task that can rebuild by
+;;     key is never told to from this file's keys, for the same reason;
 ;;   - the record answers questions. The producer's trace record carries the map, the
 ;;     history says which key moved and its row count before and after, and a consumer
 ;;     has a basis for naming the keys about to move.
@@ -86,10 +87,24 @@
 (check-equal? (reason-of r3 'use) 'input-changed "a reordered file still reruns its reader")
 (check-equal? (file->string (at "first-line")) "bombus 1\n" "which read the new order")
 
+;; Could `use' rebuild by key, it must not on this file's word: a reordering names no
+;; key at all, and beside a real change it would leave the reordered species out.
+(define reads-mart (decision 'run 'input-changed '(mart)))
+(cache-store! (at "cache") 'use
+              (snapshot "r" (hash 'mart (cdr (assq 'mart (trace-record-output-hashes (record-of r1 'copy)))))) '() '())
+(check-equal? (map key-delta-count (input-key-deltas g 'use reads-mart benv state)) '(0)
+              "against the first order, no key moved")
+(check-false (partial-run-deltas g 'use reads-mart benv state) "so the run is full, not a partial one of nothing")
+(display-lines-to-file '("bombus 1" "bombus 2" "osmia 2" "osmia 1") (at "mart") #:exists 'truncate)
+(check-equal? (map key-delta-moved (input-key-deltas g 'use reads-mart benv state)) '(("bombus"))
+              "osmia was reordered too, and is not named")
+(check-false (partial-run-deltas g 'use reads-mart benv state) "so naming bombus is no reason to rebuild only bombus")
+(void (build!))
+
 ;; one species gains a row: before the build, a consumer can name what is about to move
 (write-raw! "bombus 1" "osmia 2" "osmia 1" "osmia 3")
 (copy-file (at "raw") (at "mart") #t)
-(let ([ds (input-key-deltas g 'use (decision 'run 'input-changed '(mart)) benv state)])
+(let ([ds (input-key-deltas g 'use reads-mart benv state)])
   (check-equal? (map key-delta-changed ds) '(("osmia"))
                 "the consumer's entry names the bytes digest, and the history has the map recorded at it"))
 (void (build!))
@@ -99,7 +114,7 @@
 (define (told key)
   (define m (last-key-move 'mart key (kobs-of 'mart)))
   (if (key-move? m) (key-move->string m values) m))
-(check-equal? (told "osmia") "changed at build 4, rows 2 → 3")
+(check-equal? (told "osmia") "changed at build 5, rows 2 → 3")
 (check-equal? (told "bombus") 'never-moved "the reordering moved no species")
 
 (delete-directory/files tmp)

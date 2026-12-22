@@ -153,16 +153,21 @@
                        (what-is-counted (key-observation-keys (if here cur prev))
                                         (cdr (or here there))))])]))]))
 
+;; by-column? : (listof (cons string string)) -> boolean — is this recorded map a
+;; relation's columns? Read off the map, like main.rkt's noun-of: relation-digest puts a
+;; "<table>.*" row-count part in every one, and a map by key never has it.
+(define (by-column? keys)
+  (for/or ([p (in-list keys)]) (string-suffix? (car p) ".*")))
+
 ;; what-is-counted : (listof (cons string string)) string -> (or/c 'rows 'values #f)
-;; Read off the recorded map, like main.rkt's noun-of: a relation recorded by column
-;; always carries relation-digest's "<table>.*" part, and that part's value is a bare
-;; row count; a map by key never does.
+;; The "<table>.*" part's value is a bare row count; every other counted value is
+;; "<digest>:<count>".
 (define (what-is-counted keys value)
   (cond
     [(regexp-match? #px"^[0-9]+$" value)
-     (and (for/or ([p (in-list keys)]) (string-suffix? (car p) ".*")) 'rows)]
+     (and (by-column? keys) 'rows)]
     [(not (regexp-match? #px"^[0-9]+:[0-9]+$" value)) #f]
-    [(for/or ([p (in-list keys)]) (string-suffix? (car p) ".*")) 'values]
+    [(by-column? keys) 'values]
     [else 'rows]))
 
 ;; --- The chain ------------------------------------------------------------------
@@ -187,9 +192,11 @@
 ;;                than faked), 'unmoved (a per-key timeline that records no
 ;;                production at this build, so it did not move THEN — still named,
 ;;                because the build's own reason named it), 'same-keys (re-produced
-;;                and different, yet every key's rows are the ones it had: rows in
-;;                another order, or a change in no key), 'depth-capped, or
-;;                (list 'many moved total) — more moved keys than FOLLOW-LIMIT.
+;;                at this build with every key as it was, though the task found it
+;;                changed: it moved at an earlier build this task did not finish, or
+;;                its rows are in another order), 'depth-capped, or
+;;                (list 'many moved total noun) — more moved keys than FOLLOW-LIMIT;
+;;                noun is "column" for a relation recorded by column, else "key".
 ;;   unresolved : (listof (cons symbol string)) — upstream (artifact . key) pairs
 ;;                reported as moved whose own timeline yields no transition. Named,
 ;;                never dropped.
@@ -202,9 +209,9 @@
 ;; FOLLOW-LIMIT — an input with more moved keys than this is COUNTED, not followed
 ;; (st-hdm, st-61r). A chain through a handful of keys is an explanation: one note, one
 ;; animal, one day. Through dozens it is a listing: every moved key of an input brings
-;; its own subtree, down to every column of every loader's table. Asked of beeatlas's
-;; recorded nightlies as they were on 2026-12-22, one species' answer ran to 3,307
-;; lines followed whole, and to 48 at most with this limit. The count is printed, and
+;; its own subtree, down to every column of every loader's table. With a made-up species
+;; key on dbt-build's real records in beeatlas's history of 2026-12-22, one answer ran to
+;; 3,307 lines followed whole, and to 48 at most with this limit. The count is printed, and
 ;; any one of the keys can be asked about in its own right.
 (define FOLLOW-LIMIT 3)
 
@@ -261,7 +268,10 @@
               [(zero? (key-delta-count delta))
                (set! opaque (cons (cons in 'same-keys) opaque))]
               [(> (key-delta-count delta) FOLLOW-LIMIT)
-               (set! opaque (cons (list in 'many (key-delta-count delta) (key-delta-total delta))
+               (set! opaque (cons (list in 'many (key-delta-count delta) (key-delta-total delta)
+                                        (if (for/or ([o (in-list (kobs-of in))])
+                                              (by-column? (key-observation-keys o)))
+                                            "column" "key"))
                                   opaque))]
               [(>= depth max-depth)
                (set! opaque (cons (cons in 'depth-capped) opaque))]
@@ -309,12 +319,13 @@
 (define (why-opaque->string input why)
   (cond
     [(pair? why)
-     (format "~a of ~a keys moved — ask `--history ~a:<key>` about one" (cadr why) (caddr why) input)]
+     (define noun (cadddr why))
+     (format "~a of ~a ~as moved — ask `--history ~a:<~a>` about one" (cadr why) (caddr why) noun input noun)]
     [else
      (case why
        [(no-key-layer) "no per-key timeline — ask --why for the whole artifact"]
        [(unmoved)      "keyed, but not re-produced at this build — it did not move then"]
-       [(same-keys)    "changed, but none of its keys did (the same rows in another order, for instance)"]
+       [(same-keys)    "none of its keys moved at this build — it moved at an earlier one, or its rows are in another order"]
        [(depth-capped) "chain truncated at the depth cap"]
        [else           (symbol->string why)])]))
 

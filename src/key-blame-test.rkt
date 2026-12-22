@@ -207,17 +207,29 @@
   (check-equal? (blame-node-opaque node) '()))
 (let ([node (key-blame-tree 'pages "i.html" (lookup (fan 4)))])
   (check-equal? (blame-node-children node) '() "four are not")
-  (check-equal? (blame-node-opaque node) '((mart many 4 5)) "the input is named, with its counts")
+  (check-equal? (blame-node-opaque node) '((mart many 4 5 "key")) "the input is named, with its counts")
   (check-true (regexp-match? #rx"mart: 4 of 5 keys moved — ask `--history mart:<key>` about one"
                              (with-output-to-string (lambda () (print-key-blame node values))))))
 
-;; an input that changed though none of its keys did (a file whose rows were reordered)
-;; is named, not passed over in silence
+;; an input recorded by column says so
+(let* ([cols (lambda (v) (for/list ([c '("t.*" "t.a" "t.b" "t.c" "t.d")]) (cons c (if (equal? c "t.*") "9" (string-append v ":9")))))]
+       [table (hash 'pages (list (obs 1 '(("i.html" . "p1")))
+                                 (obs 2 '(("i.html" . "p2")) (rec 'render 'input-changed '(rel))))
+                    'rel (list (obs 1 (cols "1")) (obs 2 (cols "2"))))])
+  (check-true (regexp-match? #rx"rel: 4 of 5 columns moved — ask `--history rel:<column>` about one"
+                             (with-output-to-string
+                               (lambda () (print-key-blame (key-blame-tree 'pages "i.html" (lookup table)) values))))))
+
+;; an input whose keys all stand at the build that found it changed (its rows were
+;; reordered, or it moved at an earlier build its reader did not finish) is named, not
+;; passed over in silence
 (let* ([table (hash 'pages (list (obs 1 '(("i.html" . "p1")))
                                  (obs 2 '(("i.html" . "p2")) (rec 'render 'input-changed '(mart))))
                     'mart (list (obs 1 '(("k" . "1:5"))) (obs 2 '(("k" . "1:5")))))]
        [node (key-blame-tree 'pages "i.html" (lookup table))])
   (check-equal? (blame-node-opaque node) '((mart . same-keys)))
+  (check-true (regexp-match? #rx"mart: none of its keys moved at this build"
+                             (with-output-to-string (lambda () (print-key-blame node values)))))
   (check-equal? (blame-node-children node) '()))
 
 ;; --- a value that carries a count is told by its count ----------------------------
