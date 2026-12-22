@@ -346,8 +346,8 @@ one of those publishes, and would then explain a page by the wrong build.
    a key, and the engine then records each key's digest and row count when a task writes the
    file. This is ADR 0016's record of a relation by key, applied to a file. Everything a
    species page shows about its records is derived from these two, so they are the one place
-   to ask. `--history occurrences.parquet` then lists which species changed in each build,
-   and `--history 'occurrences.parquet:andrena sulcata'` says when that one last did.
+   to ask. `--history occurrences.parquet` then says how many species changed in each
+   build and names the first few, and `--history 'occurrences.parquet:andrena sulcata'` says when that one last did.
 
 3. **For a file the build derives, the per-key record is never its identity.** Whether the
    file changed is still decided by its bytes. Today a file with keys is addressed by the
@@ -420,7 +420,7 @@ the project's key reader, which today gets only an artifact's name.
   way, such as places or collectors.
 
 Two things a reader of the answers should know. Rows with no species name (14,665 today) are
-recorded under an empty key. And the digest uses DuckDB's own hash, so a DuckDB upgrade may
+recorded under an empty key, and `--history occurrences.parquet:` asks about them. And the digest uses DuckDB's own hash, so a DuckDB upgrade may
 move every species at once; the row counts, unchanged, are what will show it.
 
 ### What would reopen the render
