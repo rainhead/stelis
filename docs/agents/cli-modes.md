@@ -6,7 +6,7 @@ Read this before launching a mode you have not used, before writing a script tha
 - `--commands <target>` (dry-run: print the exact hermetic command per task)
 - `--explain <target>` (why would each task run or skip?; `--last` for what the last `--build` actually did)
 - `--why <task-or-artifact>` (the transitive why-stale chain, via Datalog — PROSPECTIVE)
-- `--history` (browse recorded builds; `--history <artifact>` for its hash timeline; `--history <artifact>:<key>` for why that ONE key last moved — the RETROSPECTIVE family, st-nbu)
+- `--history` (browse recorded builds; `--history <artifact>` for its hash timeline; `--history <artifact>:<key>` for why that ONE key last moved, and `--history <artifact>:` for the rows that have no key — the RETROSPECTIVE family, st-nbu)
 - `--block <cid>` (print a stored block as a readable datum — state is content-addressed and binary since ADR 0010, and this is the way back out)
 - `--render-log` (the history as ONE self-contained HTML page under the state dir — the operator build log, st-9rf; also refreshed after every `--build` in a project that leaves `#:build-log-after-build?` at its default of `#t`; salishsea sets it to `#f`, so there run `--render-log` to refresh it)
 - `--mark-publish <build> <epoch> <outcome> <stage> <path>` (a publish path reporting back whether that build's data went LIVE — appends a receipt joined by build number AND epoch, refuses a mismatch or double-mark, re-renders the log; `--last-build` prints `<number> <epoch>` so the caller can capture which build is ITS, st-8x1)

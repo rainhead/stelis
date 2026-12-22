@@ -187,8 +187,10 @@
 ;;                      analog of resolve-relation for an authoritative SQLite
 ;;                      store (beeatlas's notes store was the first, keyed by
 ;;                      canonical_name; it is retired, ADR 0051 there); #f for a
-;;                      plain file. UNLIKE the columns slot, the cache decision DOES
-;;                      consult it: a keyed store's input address is the roll-up of
+;;                      plain file. It may also answer for a file the build DERIVES
+;;                      (st-hdm), which is then recorded by key and still addressed
+;;                      by its bytes. UNLIKE the columns slot, the cache decision DOES
+;;                      consult it for a store: a store's input address is the roll-up of
 ;;                      these pairs, NOT its raw file bytes — under SQLite WAL the
 ;;                      main db file's bytes freeze at the last checkpoint while
 ;;                      committed rows live in the -wal, so byte-hashing reads
@@ -504,7 +506,15 @@
     [(and a (eq? (artifact-kind a) 'token))
      (and cache-dir (token-address g in cache-dir))]
     [else
-     (define keys (and resolve-store-keys (resolve-store-keys in)))
+     ;; A file the build DERIVES keeps its bytes as its address, even when the project
+     ;; also records it by key (st-hdm): the keys' digests are summed over rows, so the
+     ;; same rows in another order would read as unchanged, and a task that depends on
+     ;; the order would be skipped on a file that differs. It is also what its producer
+     ;; records (observe-output), so a consumer's cache entry names a digest the history
+     ;; has a key map for. A STORE is the other way round: see resolve-store-keys.
+     (define keys (and resolve-store-keys
+                       (not (and a (eq? 'derived (artifact-provenance a))))
+                       (resolve-store-keys in)))
      (cond
        [keys (keyed-block-digest keys)]
        [else
@@ -579,8 +589,9 @@
 ;;                the attribute-level observation. One or the other: a keyed
 ;;                relation's per-key map IS its per-part layer, and a map that mixed
 ;;                the two keyspaces would read columns as moved keys.
-;;   'file        (key -> "digest:count")    via resolve-store-keys — a keyed store;
-;;                #f for a plain file (no per-key layer)
+;;   'file        (key -> "digest:count")    via resolve-store-keys — a keyed store,
+;;                or a derived file the project records by key (st-hdm); #f for a
+;;                plain file (no per-key layer)
 ;;   else (token/external) -> #f
 (define (artifact-key-parts a kind env)
   (case kind
@@ -602,7 +613,7 @@
 ;;   'db-relation the row-coherent resolve-relation digest — per-column parts alone
 ;;                CANNOT reconstruct it (a cross-row value swap, st-d5d); taken here
 ;;                AFTER the producer released the db lock
-;;   'file        the bytes hash (a plain file has no parts)
+;;   'file        the bytes hash, whether or not the project records it by key
 ;;   else (token/external) -> #f
 (define (observe-output a out env)
   (define parts (artifact-key-parts out (artifact-kind a) env))

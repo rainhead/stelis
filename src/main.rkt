@@ -687,10 +687,13 @@
   ;; it through --why would have made one flag mean two tenses depending on
   ;; whether its argument had a colon in it.
   ;;
+  ;; The key may be EMPTY: `--history occurrences.parquet:` asks about the rows that
+  ;; carry no key, which a keyed relation or file records under "" (relation-digest.rkt).
+  ;;
   ;; So the progression is one flag deep to shallow: `--history` (every build),
   ;; `--history A` (A's timeline), `--history A:K` (why THAT key last moved).
   [(and (eq? (mode) 'history) name
-        (regexp-match #rx"^([^:]+):(.+)$" (symbol->string name)))
+        (regexp-match #rx"^([^:]+):(.*)$" (symbol->string name)))
    => (lambda (m)
         (define art (string->symbol (cadr m)))
         (define key (caddr m))
@@ -834,7 +837,7 @@
         [(positive? key-count)
          (define source (case kind
                           [(db-relation) "db-relation"]
-                          [(file)        "keyed store"]
+                          [(file)        "file recorded by key"]
                           [else          "fan-out 'dir"]))
          (printf "~a — ~a observation(s), per ~a (~a):\n" name key-count noun source)
          (printf "  ✦ first seen · ≡ unchanged · ± ~as changed/added/removed\n\n" noun)

@@ -55,6 +55,7 @@
 
 (provide relation-digest relation-columns relation-row-count
          relation-keys
+         parquet-keys
          make-relation-observer
          observe-tables ; for its tests: the observer falls back silently when it fails
          relation-memo-dir
@@ -157,12 +158,26 @@
        (let ([out (query-db db (keys-query qualified key-expr))])
          (and out (parse-tab-lines out)))))
 
-(define (keys-query qualified key-expr)
+;; parquet-keys : path-string string -> (or/c (listof (cons string string)) #f)
+;; The same pairs over the rows of one parquet FILE (st-hdm): beeatlas's
+;; occurrences.parquet by canonical_name, so its history says which species a build
+;; changed. #f when the file is absent or can't be read. The key is an observation here
+;; too: a derived file's identity stays its bytes (cache.rkt's input-hash).
+(define (parquet-keys file key-expr)
+  (define name (if (path? file) (path->string file) file))
+  (and (file-exists? file)
+       (let ([out (duckdb-query #f (keys-query (string-append "read_parquet('" (string-replace name "'" "''") "')")
+                                               key-expr))])
+         (and out (parse-tab-lines out)))))
+
+;; keys-query : string string -> string — `source' is anything SQL can select from:
+;; relation-keys' checked table name, or parquet-keys' read_parquet call.
+(define (keys-query source key-expr)
   (string-append
    "SELECT coalesce(k::VARCHAR, '') || chr(9) || "
    "coalesce(sum(" ROW-HASH "(to_json(x)::VARCHAR))::VARCHAR, '0') || ':' || count(*)::VARCHAR
 "
-   "FROM (SELECT (" key-expr ") AS k, * FROM " qualified ") x GROUP BY k ORDER BY coalesce(k::VARCHAR, '');"))
+   "FROM (SELECT (" key-expr ") AS k, * FROM " source ") x GROUP BY k ORDER BY coalesce(k::VARCHAR, '');"))
 
 ;; Each line is "<key>\t<value>"; split on the FIRST tab (a key may carry spaces or
 ;; colons, never a tab). Blank lines (an empty relation) drop out -> '().

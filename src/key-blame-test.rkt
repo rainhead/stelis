@@ -12,6 +12,7 @@
 ;; in `unresolved` rather than vanishing from the children.
 
 (require rackunit
+         racket/port
          "key-blame.rkt"
          "trace.rkt"
          "cache.rkt"
@@ -192,6 +193,50 @@
        [kid (car (blame-node-children node))])
   (check-equal? (blame-node-opaque kid) '((c . depth-capped)))
   (check-equal? (blame-node-children kid) '()))
+
+;; --- an input with many moved keys is counted, not followed (st-hdm, st-61r) ------
+;; Three moved keys are an explanation and are walked; a fourth makes it a listing.
+(define (fan n)
+  (define (keys v) (for/list ([i n]) (cons (format "k~a" i) v)))
+  (hash 'pages (list (obs 1 '(("i.html" . "p1")))
+                     (obs 2 '(("i.html" . "p2")) (rec 'render 'input-changed '(mart))))
+        'mart (list (obs 1 (cons '("still" . "s") (keys "1:5")))
+                    (obs 2 (cons '("still" . "s") (keys "2:6")) (rec 'dbt)))))
+(let ([node (key-blame-tree 'pages "i.html" (lookup (fan 3)))])
+  (check-equal? (length (blame-node-children node)) 3 "three moved keys are followed")
+  (check-equal? (blame-node-opaque node) '()))
+(let ([node (key-blame-tree 'pages "i.html" (lookup (fan 4)))])
+  (check-equal? (blame-node-children node) '() "four are not")
+  (check-equal? (blame-node-opaque node) '((mart many 4 5)) "the input is named, with its counts")
+  (check-true (regexp-match? #rx"mart: 4 of 5 keys moved — ask `--history mart:<key>` about one"
+                             (with-output-to-string (lambda () (print-key-blame node values))))))
+
+;; an input that changed though none of its keys did (a file whose rows were reordered)
+;; is named, not passed over in silence
+(let* ([table (hash 'pages (list (obs 1 '(("i.html" . "p1")))
+                                 (obs 2 '(("i.html" . "p2")) (rec 'render 'input-changed '(mart))))
+                    'mart (list (obs 1 '(("k" . "1:5"))) (obs 2 '(("k" . "1:5")))))]
+       [node (key-blame-tree 'pages "i.html" (lookup table))])
+  (check-equal? (blame-node-opaque node) '((mart . same-keys)))
+  (check-equal? (blame-node-children node) '()))
+
+;; --- a value that carries a count is told by its count ----------------------------
+(define (told key . maps)
+  (key-move->string (last-key-move 'A key (for/list ([m maps] [i (in-naturals 1)]) (obs i m))) values))
+(check-equal? (told "k" '(("k" . "77:18")) '(("k" . "78:22"))) "changed at build 2, rows 18 → 22")
+(check-equal? (told "k" '(("k" . "77:18")) '(("k" . "78:18"))) "changed at build 2, rows still 18"
+              "edited in place: the count alone would read as no change")
+(check-equal? (told "k" '(("j" . "1:1")) '(("j" . "1:1") ("k" . "78:4"))) "added at build 2, rows 4")
+(check-equal? (told "k" '(("k" . "77:18")) '()) "removed at build 2, had rows 18"
+              "read off the map that carried it, when the last key goes")
+;; a relation recorded by COLUMN (its map has the "<table>.*" row-count part): a
+;; column's count is its non-null values, and only the row-count part's is rows
+(define cols1 '(("t.a.*" . "10") ("t.a.name" . "5:9")))
+(define cols2 '(("t.a.*" . "12") ("t.a.name" . "6:11")))
+(check-equal? (told "t.a.name" cols1 cols2) "changed at build 2, non-null values 9 → 11")
+(check-equal? (told "t.a.*" cols1 cols2) "changed at build 2, rows 10 → 12")
+;; a 'dir's values are content hashes and are shown as such, digits or not
+(check-equal? (told "f" '(("f" . "123")) '(("f" . "456"))) "changed at build 2 (123 → 456)")
 
 ;; root passthrough: the non-move answers reach the caller unchanged, so it can
 ;; tell "no such key" from "nothing to explain".

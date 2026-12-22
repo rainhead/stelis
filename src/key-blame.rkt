@@ -83,8 +83,11 @@
 ;;               carries the decision the build actually made. A removal is
 ;;               recorded by the build that re-produced the artifact WITHOUT the
 ;;               key, so that build's record is the one that explains it.
+;;   counts    : (or/c 'rows 'values #f) — what a "digest:count" value counts: the
+;;               rows of a key, or the non-null values of a relation's column. #f
+;;               for a 'dir, whose values are plain content hashes.
 ;; from-hash and to-hash are never both #f: that is not a transition.
-(struct key-move (artifact key build from-hash to-hash record) #:transparent)
+(struct key-move (artifact key build from-hash to-hash record counts) #:transparent)
 
 ;; key-move-kind : key-move -> (or/c 'added 'changed 'removed)
 (define (key-move-kind m)
@@ -146,7 +149,21 @@
                        (key-observation-build cur)
                        (and there (cdr there))
                        (and here (cdr here))
-                       (key-observation-record cur))])]))]))
+                       (key-observation-record cur)
+                       (what-is-counted (key-observation-keys (if here cur prev))
+                                        (cdr (or here there))))])]))]))
+
+;; what-is-counted : (listof (cons string string)) string -> (or/c 'rows 'values #f)
+;; Read off the recorded map, like main.rkt's noun-of: a relation recorded by column
+;; always carries relation-digest's "<table>.*" part, and that part's value is a bare
+;; row count; a map by key never does.
+(define (what-is-counted keys value)
+  (cond
+    [(regexp-match? #px"^[0-9]+$" value)
+     (and (for/or ([p (in-list keys)]) (string-suffix? (car p) ".*")) 'rows)]
+    [(not (regexp-match? #px"^[0-9]+:[0-9]+$" value)) #f]
+    [(for/or ([p (in-list keys)]) (string-suffix? (car p) ".*")) 'values]
+    [else 'rows]))
 
 ;; --- The chain ------------------------------------------------------------------
 
@@ -164,12 +181,15 @@
 ;;                walks straight back into the same artifact. (Found by running the
 ;;                chain on a real notes build, not by a test: it recursed
 ;;                notes-store.db into itself and stopped only on the diamond guard.)
-;;   opaque     : (listof (cons symbol symbol)) — (input . why) for inputs the
-;;                decision named that the chain cannot descend into: 'no-key-layer
+;;   opaque     : (listof (cons symbol why)) — (input . why) for inputs the
+;;                decision named that the chain does not descend into: 'no-key-layer
 ;;                (no per-key timeline — today's --why granularity, kept rather
 ;;                than faked), 'unmoved (a per-key timeline that records no
 ;;                production at this build, so it did not move THEN — still named,
-;;                because the build's own reason named it), or 'depth-capped.
+;;                because the build's own reason named it), 'same-keys (re-produced
+;;                and different, yet every key's rows are the ones it had: rows in
+;;                another order, or a change in no key), 'depth-capped, or
+;;                (list 'many moved total) — more moved keys than FOLLOW-LIMIT.
 ;;   unresolved : (listof (cons symbol string)) — upstream (artifact . key) pairs
 ;;                reported as moved whose own timeline yields no transition. Named,
 ;;                never dropped.
@@ -178,6 +198,15 @@
 ;;                subtree is suppressed, as print-why-tree does for diamonds.
 (struct blame-node (move task origin reason opaque unresolved children elided)
   #:transparent)
+
+;; FOLLOW-LIMIT — an input with more moved keys than this is COUNTED, not followed
+;; (st-hdm, st-61r). A chain through a handful of keys is an explanation: one note, one
+;; animal, one day. Through dozens it is a listing: every moved key of an input brings
+;; its own subtree, down to every column of every loader's table. Asked of beeatlas's
+;; recorded nightlies as they were on 2026-12-22, one species' answer ran to 3,307
+;; lines followed whole, and to 48 at most with this limit. The count is printed, and
+;; any one of the keys can be asked about in its own right.
+(define FOLLOW-LIMIT 3)
 
 ;; key-blame-tree : symbol string (symbol -> (listof key-observation))
 ;;                  [#:max-depth exact-positive-integer]
@@ -229,6 +258,11 @@
                (set! opaque (cons (cons in 'no-key-layer) opaque))]
               [(eq? delta 'not-produced)
                (set! opaque (cons (cons in 'unmoved) opaque))]
+              [(zero? (key-delta-count delta))
+               (set! opaque (cons (cons in 'same-keys) opaque))]
+              [(> (key-delta-count delta) FOLLOW-LIMIT)
+               (set! opaque (cons (list in 'many (key-delta-count delta) (key-delta-total delta))
+                                  opaque))]
               [(>= depth max-depth)
                (set! opaque (cons (cons in 'depth-capped) opaque))]
               [else
@@ -247,26 +281,42 @@
 ;; CLI. The walk above is unaffected — nothing here is consulted by it.
 
 ;; key-move->string : key-move (string -> string) -> string
-;; One transition as prose. `abbrev` shortens a hash for display (main.rkt's
-;; short-hash), passed in so this module owns no display policy.
+;; One transition as prose. A value that carries a count is told by its count ("rows
+;; 18 → 22"), which means something to a reader; any other by its hashes, which `abbrev`
+;; shortens (main.rkt's short-hash), passed in so this module owns no display policy.
 (define (key-move->string m abbrev)
+  (define build (key-move-build m))
+  (define from (key-move-from-hash m))
+  (define to (key-move-to-hash m))
+  (define noun (case (key-move-counts m) [(rows) "rows"] [(values) "non-null values"] [else #f]))
+  (define (count-of v) (last (string-split v ":")))
   (case (key-move-kind m)
-    [(added)   (format "added at build ~a (~a)"
-                       (key-move-build m) (abbrev (key-move-to-hash m)))]
-    [(removed) (format "removed at build ~a (was ~a)"
-                       (key-move-build m) (abbrev (key-move-from-hash m)))]
-    [else      (format "changed at build ~a (~a → ~a)"
-                       (key-move-build m)
-                       (abbrev (key-move-from-hash m))
-                       (abbrev (key-move-to-hash m)))]))
+    [(added)   (if noun
+                   (format "added at build ~a, ~a ~a" build noun (count-of to))
+                   (format "added at build ~a (~a)" build (abbrev to)))]
+    [(removed) (if noun
+                   (format "removed at build ~a, had ~a ~a" build noun (count-of from))
+                   (format "removed at build ~a (was ~a)" build (abbrev from)))]
+    [else
+     (cond
+       [(not noun) (format "changed at build ~a (~a → ~a)" build (abbrev from) (abbrev to))]
+       [(equal? (count-of from) (count-of to))
+        (format "changed at build ~a, ~a still ~a" build noun (count-of to))]
+       [else (format "changed at build ~a, ~a ~a → ~a" build noun (count-of from) (count-of to))])]))
 
-;; why-opaque->string : symbol -> string — why a named input ends its branch.
-(define (why-opaque->string why)
-  (case why
-    [(no-key-layer) "no per-key timeline — ask --why for the whole artifact"]
-    [(unmoved)      "keyed, but not re-produced at this build — it did not move then"]
-    [(depth-capped) "chain truncated at the depth cap"]
-    [else           (symbol->string why)]))
+;; why-opaque->string : symbol (or/c symbol list) -> string — why `input', which the
+;; decision named, ends its branch.
+(define (why-opaque->string input why)
+  (cond
+    [(pair? why)
+     (format "~a of ~a keys moved — ask `--history ~a:<key>` about one" (cadr why) (caddr why) input)]
+    [else
+     (case why
+       [(no-key-layer) "no per-key timeline — ask --why for the whole artifact"]
+       [(unmoved)      "keyed, but not re-produced at this build — it did not move then"]
+       [(same-keys)    "changed, but none of its keys did (the same rows in another order, for instance)"]
+       [(depth-capped) "chain truncated at the depth cap"]
+       [else           (symbol->string why)])]))
 
 ;; print-key-blame : blame-node (string -> string) -> void
 ;; The chain as a tree, indented like print-why-tree, one key per line. Each node
@@ -300,7 +350,7 @@
                   (let ([d (and rec (trace-record-decision rec))])
                     (if d (format " — ~a" (decision->string d)) "")))])
        (for ([o (in-list (blame-node-opaque n))])
-         (printf "~a      · ~a: ~a\n" pad (car o) (why-opaque->string (cdr o))))
+         (printf "~a      · ~a: ~a\n" pad (car o) (why-opaque->string (car o) (cdr o))))
        (for ([u (in-list (blame-node-unresolved n))])
          (printf "~a      · ~a:~a moved here, but its own timeline records no transition\n"
                  pad (car u) (cdr u)))
