@@ -47,9 +47,11 @@
   (for ([f (in-list (report-files dir))])
     (when (file-exists? f) (delete-file f))))
 
-;; write-build-report! : path-string path (or/c symbol #f) -> void
+;; write-build-report! : path-string path (or/c symbol #f) [#:keys-cover? boolean] -> void
 ;; After the build's history line is appended. TARGET is the built artifact, or #f.
-(define (write-build-report! dir state target)
+;; #:keys-cover? is cache.rkt's keys-cover-changes? of it: when #f, a delta is not the
+;; whole of what changed, so no `moved-keys` is written and the caller rebuilds in full.
+(define (write-build-report! dir state target #:keys-cover? [keys-cover? #t])
   (define bld (history-last state #:keyed 'none))
   (when bld
     (define (write-lines! name lines)
@@ -58,7 +60,7 @@
           (for ([l (in-list lines)]) (write-string l out) (newline out)))))
     (define d (and target (key-delta-at state target (build-record-number bld))))
     (cond
-      [(key-delta? d) (write-lines! "moved-keys" (key-delta-moved d))]
+      [(and (key-delta? d) keys-cover?) (write-lines! "moved-keys" (key-delta-moved d))]
       [(eq? d 'not-produced) (write-lines! "moved-keys" '())])
     ;; last, so a reader that finds `build` can trust `moved-keys` is settled
     (write-lines! "build" (list (format "~a ~a" (build-record-number bld)

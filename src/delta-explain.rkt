@@ -75,11 +75,15 @@
 ;; beside its day-keyed occurrences) touches every key, and a keyed input without a
 ;; basis says nothing about which keys moved. So a partial run is allowed only when
 ;; EVERY changed input the decision names produced a delta; otherwise #f, and the
-;; caller rebuilds whole.
+;; caller rebuilds whole. A derived file recorded by key produces one, and it is still
+;; no list of what to rebuild (cache.rkt's keys-cover-changes?): a species whose rows
+;; were only reordered is missing from it, whether or not another species moved.
 (define (partial-run-deltas g name d env state-dir)
   (define deltas (input-key-deltas g name d env state-dir))
   (define changed (decision-details d))
   (and (pair? deltas)
+       (for/and ([a (in-list changed)])
+         (keys-cover-changes? g a))
        (for/and ([a (in-list changed)])
          (for/or ([kd (in-list deltas)]) (eq? a (key-delta-artifact kd))))
        deltas))

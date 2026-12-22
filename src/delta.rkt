@@ -173,15 +173,21 @@
 ;; key-delta->string : key-delta -> string
 ;; The moved keys as compact prose, refining a bare "inputs changed: A" into a
 ;; named subset: `+k` added, `~k` changed, `-k` removed, e.g.
-;; "2 of 214 keys: +olympia ~seattle". An empty delta reads "no keys moved".
+;; "2 of 214 keys: +olympia ~seattle". An empty delta reads "no keys moved". Past
+;; NAMED-KEYS the rest are counted, as main.rkt's show-keys does: a mart recorded by
+;; species moves dozens on most nights, and --why prints this under every task that
+;; reads it. key-delta-moved is the whole list, for a machine.
+(define NAMED-KEYS 8)
 (define (key-delta->string d)
   (define n (key-delta-count d))
   (define total (key-delta-total d))
+  (define markers (moved-markers d))
   (if (zero? n)
       (format "no keys moved (~a total)" total)
-      (format "~a of ~a key~a: ~a"
+      (format "~a of ~a key~a: ~a~a"
               n total (if (= 1 total) "" "s")
-              (string-join (moved-markers d) " "))))
+              (string-join (take markers (min n NAMED-KEYS)) " ")
+              (if (> n NAMED-KEYS) (format " …(+~a more)" (- n NAMED-KEYS)) ""))))
 
 ;; the sorted markers, added then changed then removed
 (define (moved-markers d)

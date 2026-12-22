@@ -86,6 +86,15 @@
 (check-equal? (key-delta-total rm) 2 "removed key still counts toward the total")
 (check-equal? (key-delta->string rm) "1 of 2 keys: -b")
 
+;; a wide delta names the first few and counts the rest; the machine form is whole
+(define wide
+  (prospective-delta 'mart
+                     (list (obs 1 (for/list ([i 20]) (cons (format "k~a" (+ 10 i)) "h"))))
+                     (for/list ([i 20]) (cons (format "k~a" (+ 10 i)) (if (< i 11) "h2" "h")))))
+(check-equal? (key-delta->string wide)
+              "11 of 20 keys: ~k10 ~k11 ~k12 ~k13 ~k14 ~k15 ~k16 ~k17 …(+3 more)")
+(check-equal? (length (key-delta-moved wide)) 11 "key-delta-moved drops nothing")
+
 ;; build-key-delta: the RETROSPECTIVE fold at one build ---------------------------
 ;; The properties that matter: the `from` side is the previous OBSERVATION (the
 ;; previous genuine re-production), not the previous build; the two non-delta

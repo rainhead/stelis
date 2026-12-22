@@ -260,6 +260,26 @@
    (test-equal? "no rows, no keys" (relation-keys db "s.ev" by-day) '())
    (test-false "a malformed table name is refused, not interpolated" (relation-keys db "s.ev; DROP" by-day))
 
+   ;; --- A parquet file by a key (st-hdm) ----------------------------------------------
+   ;; The same map over a file's rows, read the same way: one grouping, two sources.
+   (ddl! db (string-append
+             "CREATE TABLE s.occ (species VARCHAR, n INTEGER);"
+             "INSERT INTO s.occ VALUES ('osmia lignaria', 1), ('osmia lignaria', 2), ('bombus mixtus', 1), (NULL, 9);"))
+   (define pq (build-path tmp "it's occ.parquet"))
+   (define (export! query)
+     (ddl! db (format "COPY (~a) TO '~a' (FORMAT parquet);" query (string-replace (path->string pq) "'" "''"))))
+   (export! "SELECT * FROM s.occ ORDER BY n")
+   (define pq0 (parquet-keys pq "species"))
+   (test-equal? "a file's keys are the ones the same rows have in a table"
+                pq0 (relation-keys db "s.occ" "species"))
+   (test-equal? "rows with no key are kept, under the empty one"
+                (for/list ([p pq0]) (cons (car p) (cadr (string-split (cdr p) ":"))))
+                '(("" . "1") ("bombus mixtus" . "1") ("osmia lignaria" . "2")))
+   (export! "SELECT * FROM s.occ ORDER BY n DESC")
+   (test-equal? "rows in another order move no key" (parquet-keys pq "species") pq0)
+   (test-false "a file that is not there has no answer" (parquet-keys (build-path tmp "gone.parquet") "species"))
+   (test-false "nor has a key the file does not carry" (parquet-keys pq "genus"))
+
    ;; --- Pending relations stay out of a batch they weren't asked about (st-3jv) ---
    ;; `c' and `kw' are about to be rewritten by a task still to run; asking about `r'
    ;; must not digest them along the way, or the answer taken now is held past the
