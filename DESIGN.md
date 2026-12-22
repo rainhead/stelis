@@ -54,8 +54,10 @@ Three things this does **not** mean. It is not a reversal: it is the value-first
 ordering working exactly as written, arriving where the paragraph above said the
 sensible road went. Nothing in *Settled commitments* changes — those were decided
 on their merits, and the build system still has to obey them. And it is not a
-freeze: one arc is still owed, `st-hdm`'s per-page provenance, which is
-half-delivered and is the whole reason the render comes back into the graph at all.
+freeze: one arc is still owed, `st-hdm`'s provenance by species: `--history` can explain
+one key of an artifact, but beeatlas's data files are not yet recorded by key. (It
+was per-page provenance, and would have brought the render back into the graph, until
+ADR 0007's 2026-12-22 amendment.)
 After that, a new build feature has to name the data question it answers. See
 `ROADMAP.md`'s Horizon 2 for what stays active, and its slotting rule for that
 test.

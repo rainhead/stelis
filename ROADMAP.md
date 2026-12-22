@@ -64,9 +64,9 @@ list of things to build next. The build detour has paid out (`DESIGN.md`, "The
 detour has paid out") and the pull is data modeling, so it is now a list of things
 that **wait for a pull**, with two exceptions:
 
-- **`st-hdm`'s per-page provenance closes out the build work.** Half-delivered, and
-  the last item here still claimed on build-infrastructure grounds. When the
-  `notes/` → pages hop lands, the build arc is done.
+- **`st-hdm`'s provenance by species closes out the build work.** Half-delivered, and
+  the last item here still claimed on build-infrastructure grounds. When `--history`
+  can say which build changed one species' records, the build arc is done.
 - **The taxon reasoning arc is the active line** — it is the one entry in this
   horizon that *is* data modeling, and the ADR 0008 argument for it was always a
   value argument rather than a substrate one.
@@ -83,17 +83,12 @@ entries are unchanged; what changed is that they need a pull to start.
   — reload-sees-it as a build property (st-nee). The render itself LEFT the graph
   in the Model Y amendment (st-5em): Stelis narrowed to the data engine and the
   site build consumes the export via `npm run fetch-data`.
-- **The render returns, as two nodes** (ADR 0007's per-page-provenance amendment,
-  st-hdm) — the active arc. Not for speed: beeatlas already won that externally
-  (its ADR 0016/0017/0019 took a note publish 23s → 8.5s). For **per-page
-  provenance** — `--history <pages>:<path>` reaching the note that produced the
-  page, which a renderer structurally cannot do for itself. `app-bundle` and
-  `site-content` have disjoint inputs and are already separate npm scripts. The
-  enabling half is **delivered**: per-key blame (st-nbu) walks the observation
-  history backward and is verified on a real notes build; the missing hop is
-  `notes/` → the pages. Retiring beeatlas's three hand-rolled re-implementations
-  of Stelis machinery (its build receipt, its render-key env var, its bundle gate)
-  is the test that it landed.
+- **Provenance by species** (ADR 0007's 2026-12-22 amendment, st-hdm) — the active
+  arc. beeatlas's data files are recorded by species, so that `--history` can say
+  whether a species' own records changed, and in which build. It replaces the plan to
+  bring the site render back as two nodes: that was for tracing a page to the note
+  that changed it, and beeatlas's notes now live in git. The enabling half is
+  **delivered**: per-key blame (st-nbu) walks the observation history backward.
 - **Streaming / CRUD ingestion** — `salishsea`'s model: small frequent
   content-addressed snapshots at the ingestion boundary; near-real-time
   incorporation of API data into artifacts. **Pulled 2026-09-27** by salishsea
@@ -192,8 +187,8 @@ entries are unchanged; what changed is that they need a pull to start.
 
 - **Is it build-system machinery? → name who is waiting on it.** As of
   2026-08-03 this is the *first* test, not the last. It passes in one of two ways:
-  something in the data work is waiting on it — `st-hdm` (a page's provenance is a
-  question about the data, and no renderer can answer it) — or a project that
+  something in the data work is waiting on it — `st-hdm` (why a species' numbers
+  changed is a question about the data) — or a project that
   builds with Stelis is worse off without it: a deploy that breaks, a volume that
   can't be recovered, a build too slow or too opaque to operate. The second way was
   added 2026-10-21, because Stelis is now the production build for beeatlas and

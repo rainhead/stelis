@@ -6,6 +6,8 @@
 expired premise and corrects Model Y's cost line).
 **Amended:** 2026-08-01 (per-page provenance — see Amendment below; revises Model Y
 decision #1: the render returns to the graph as two nodes).
+**Amended:** 2026-12-22 (provenance by species — see Amendment below; withdraws
+the 2026-08-01 per-page amendment: the render stays outside the graph).
 
 Resolves the open server pivot (`docs/server-pivot-discussion.md`) by splitting
 it: the **serving substrate moves to the build host now** (beeatlas.net served by
@@ -292,3 +294,137 @@ decisions #2–#3, which this amendment does not touch.
 - **Model Y #1's "provisional" is spent.** If this reclaim fails, the render leaves
   the graph again *with a stated reason*, not by reverting to a provisional posture
   that invites a third attempt on the same unexamined grounds.
+
+## Amendment — the render stays out; the data behind a page is recorded by species (2026-12-22, st-hdm)
+
+This withdraws the 2026-08-01 amendment that would have brought the site render back as
+two nodes. That amendment asked for a stated reason if it was ever undone, so here it is:
+the question it was meant to answer has gone, and the question that replaced it is
+answered by the data artifacts, not by the render.
+
+### What changed
+
+**1. Notes left the graph.** The per-page amendment was accountable for one thing:
+`--history <pages>:<path>` had to reach the note that changed the page. beeatlas has
+since moved its notes into git and removed the write side
+([beeatlas ADR 0051](https://github.com/rainhead/beeatlas/blob/fbb7e42c/docs/adr/0051-beeatlas-is-a-static-site.md)).
+A note is now a file in the repository, and `git log` says who changed it and when.
+
+**2. What changes a species page now is its records.** `species.json` changed in 49 of
+its last 60 recorded builds. Between the exports of 2026-10-30 and 2026-12-22, 339 of the
+678 species in both changed, nearly all in the monthly histogram and the record counts.
+
+**3. A render node would not have answered that.** The species maps are already nodes, and
+they show what the answer would be. This is the whole of it today:
+
+```
+species-maps:Andrena/sulcata.svg — changed at build 49 (43eb2816f5… → d1c19a57ed…)
+    by species-maps — inputs changed: occurrences.parquet@export, species.parquet@export
+      · occurrences.parquet@export: no per-key timeline — ask --why for the whole artifact
+      · species.parquet@export: no per-key timeline — ask --why for the whole artifact
+```
+
+It says that some species' records changed, which is true on most nights, and not whether
+*Andrena sulcata*'s did. A page node would stop at the same place, because the pages read
+the same kind of file. What is missing is upstream of the render: a record of which
+species changed inside each data file.
+
+**4. The render now also runs where Stelis does not.** beeatlas publishes a code change by
+rendering `main` against the last published export, with no Stelis run
+(`infra/hostess/nightly.sh --code`). A history of pages kept by Stelis would miss every
+one of those publishes, and would then explain a page by the wrong build.
+
+### Decision
+
+1. **The render stays outside the graph, as Model Y had it.** `site-content` is not built,
+   and `app-bundle` leaves beeatlas's graph. It was the first half of the pair, no task
+   depends on it, and the site build makes the bundle itself. Model Y's decision #1 stands
+   again, no longer provisional.
+
+2. **Two files are recorded by species: `occurrences.parquet` and `species.parquet`, as dbt
+   writes them.** A project may declare how to split the rows of a file the build derives by
+   a key, and the engine then records each key's digest and row count when a task writes the
+   file. This is ADR 0016's record of a relation by key, applied to a file. Everything a
+   species page shows about its records is derived from these two, so they are the one place
+   to ask. `--history occurrences.parquet` then says how many species changed in each
+   build and names the first few, and `--history 'occurrences.parquet:andrena sulcata'` says when that one last did.
+
+3. **For a file the build derives, the per-key record is never its identity.** Whether the
+   file changed is still decided by its bytes. Today a file with keys is addressed by the
+   digest of its keys, which is right for an authoritative SQLite store, whose bytes can
+   stay the same while new rows wait in its log. For a derived file it would be wrong: two
+   files with the same rows in a different order would count as unchanged, and a task that
+   depends on the order would be skipped. So the address follows the artifact's provenance:
+   an `authoritative` file is addressed by its keys, a `derived` one by its bytes. This is
+   ADR 0016's decision 4, carried over to files.
+
+4. **An answer gives row counts, and follows an input only when few of its keys moved.**
+   Each recorded value is already a digest and a count, and "rows 18 → 22" tells a reader
+   something that two abbreviated digests do not. The limit is needed because the walk does
+   not stop at dbt: `dbt-build` reads tables recorded by column, so it carries on through
+   every column of every loader. Tried on the nightly's own history, with a made-up species
+   key on `dbt-build`'s real records, one answer ran to 3,307 lines. When an input with more
+   than three moved keys is given as a count instead ("53 of 67 keys moved"), the longest of
+   the same fourteen answers is 48 lines. The limit applies to every project, and shortens
+   the 1,373-line salishsea answer that st-61r reports.
+
+An answer would begin like this (a mock-up: the counts are real, but they are the
+difference between two exports, not one build):
+
+```
+occurrences.parquet:andrena sulcata — changed at build 49, rows 18 → 22
+    by dbt-build — inputs changed: ecdysis_data, inat_expert_data, waba_data, …
+      · inat_expert_data: 53 of 67 keys moved
+      · waba_data: 35 of 35 keys moved
+```
+
+### Left for later: following one species from file to file
+
+`--history species-maps:Andrena/sulcata.svg` will still say only that the parquet files
+changed. The engine does not know that the map and the row group are the same species, and
+beeatlas ADR 0017 keeps it from learning beeatlas's names. A project could supply a function
+from an artifact and a key to an identifier, and the engine could compare the results.
+
+That is not decided here, because the question can be asked of `occurrences.parquet`
+directly and the answer covers every page and map drawn from it. Take it up if asking twice
+turns out to be a nuisance in practice. It would also need the export directory passed to
+the project's key reader, which today gets only an artifact's name.
+
+### What this gives up
+
+- **No record of the page itself.** A page that changed because a template, a photo or a
+  note changed is not in Stelis's history. Those are all files in beeatlas's repository, so
+  git has the change, but nothing joins the two histories into one answer.
+- **It does not name the record that arrived.** The answer says which build changed a
+  species' rows and how many it has, and which loader tables changed, not which Ecdysis or
+  iNaturalist record was new. The loaders' tables are recorded by column, and a relation has
+  one or the other (ADR 0016, decision 2). Splitting `dbt-build` into a node per model
+  (st-1hi.5) would narrow it.
+- **When code changed in the same build, only the code is named.** A task whose code and
+  data both changed records the code as its reason. `dbt-build` ran for that reason in 12 of
+  68 recorded runs. The build and the row counts are still right on those builds.
+- **beeatlas keeps its own build receipt and its bundle check.** The 2026-08-01 amendment
+  made retiring them the test of success. That followed from owning the render, and goes
+  with it. Its third duplicate, the environment variable that scoped a render to some
+  pages, went with the notes.
+
+### Evidence that the per-species record is worth having
+
+- **Most species do not move when the file does.** Of the 807 names in both exports, 445
+  have the same digest seven weeks apart. No column of `occurrences.parquet` is regenerated
+  on every build, which would have made every species look changed every night.
+- **It is cheap to compute.** Digesting all 837 names in the current `occurrences.parquet`
+  took 0.2 s on the machine that runs the nightly.
+- **Not measured yet:** how much each night adds to the state directory, which is 18 MB
+  after 89 builds and is backed up nightly. Measure it before recording anything else this
+  way, such as places or collectors.
+
+Two things a reader of the answers should know. Rows with no species name (14,665 today) are
+recorded under an empty key, and `--history occurrences.parquet:` asks about them. And the digest uses DuckDB's own hash, so a DuckDB upgrade may
+move every species at once; the row counts, unchanged, are what will show it.
+
+### What would reopen the render
+
+A question about a page that neither git nor the record of its data can answer, asked by
+someone who needs it. Render speed and tidiness are not reasons; this ADR has now turned
+both down.
