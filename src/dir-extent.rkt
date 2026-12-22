@@ -12,8 +12,8 @@
 ;;
 ;; THE EXTENT IS DERIVED, NOT DECLARED. An artifact rooted at P excludes the root
 ;; of every OTHER 'dir artifact that lies strictly inside P. Nothing is written
-;; down twice: the graph already says app-bundle is `_site/assets`, so `_site`'s
-;; other resident knows to skip it. The alternative — an #:excluding list on the
+;; down twice: a graph that declares `_site/assets` as an artifact has said it, so
+;; `_site`'s other resident knows to skip it. The alternative — an #:excluding list on the
 ;; artifact — is a hand-maintained mirror of other producers' extents, and the
 ;; failure mode is silent: add a fifth producer, forget the list, and this
 ;; artifact's digest quietly absorbs output it does not produce. One-producer-per-
