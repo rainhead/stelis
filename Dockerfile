@@ -59,7 +59,7 @@ ENV PATH=/opt/racket/bin:$PATH
 # consumer's build can assert that the digest it pinned is the commit it meant.
 # Every library module is compiled, not only what main.rkt requires: a project's
 # graph lives in its own repository (ADR 0020) and requires engine modules main.rkt
-# never does (beeatlas's taxon-inherit, notes-digest, duckdb). A consumer's image
+# never does (beeatlas's taxon-inherit, corrections-drift, duckdb). A consumer's image
 # compiles its graph as an unprivileged user that cannot write /opt/stelis, so an
 # engine module left uncompiled here would fail that build, or recompile in memory
 # on every start.

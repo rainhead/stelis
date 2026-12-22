@@ -137,7 +137,7 @@
 ;; A relation observed by a KEY the project declares: the rows grouped by a SQL
 ;; expression over the table's columns, each group's order-independent digest and
 ;; row count as ("<key>" -> "<digest>:<count>") — the per-key map a keyed STORE has
-;; (notes-digest.rkt), so a fan-out 'dir declared store-keyed on the relation can be
+;; (cache.rkt's resolve-store-keys), so a fan-out 'dir declared store-keyed on the relation can be
 ;; rebuilt per key (rebuild-policy.rkt), pruned per key, and its identity checked
 ;; against the relation's keyset (fan-out-key.rkt). salishsea's build.occurrences by
 ;; Pacific day is the first: the day files, one per key, rewrote whole on every save.
@@ -428,8 +428,8 @@
 ;;
 ;; The key is the file's sha1 and, when there is one, its write-ahead log's (SQLite's
 ;; -wal file, DuckDB's .wal): committed rows can sit in the log while the main file
-;; holds still (the notes store's lesson,
-;; notes-digest.rkt). One entry per database, overwritten on a miss, so the memo never
+;; holds still (st-2k9: beeatlas's notes
+;; store read as unchanged while its new rows were in the -wal). One entry per database, overwritten on a miss, so the memo never
 ;; grows. On a miss the bytes are hashed again after the scan, and the entry is stored
 ;; only if they still match: a writer between the hash and the scan would otherwise
 ;; file one state's observations under another state's key.
