@@ -43,7 +43,7 @@
   ;; Excluded roots, as complete paths. A file is skipped when it lies under one
   ;; of them — which is how a 'dir artifact whose tree also holds ANOTHER
   ;; artifact's output names only its own extent (st-hdm: _site holds the pages,
-  ;; but assets/ belongs to app-bundle and data/ to the data placement step).
+  ;; but assets/ belongs to the bundle's task and data/ to the data placement step).
   ;; Derived from the graph rather than declared, so a new producer carves itself
   ;; out and cannot be forgotten — see dir-extent.rkt.
   ;; Exploded elements, not path objects: `/a/b` and `/a/b/` are not `equal?` in
