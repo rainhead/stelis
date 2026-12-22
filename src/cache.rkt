@@ -185,7 +185,8 @@
 ;;                      — a keyed 'file STORE's per-KEY read (st-2k9): sorted
 ;;                      (key -> "digest:count") pairs, or #f. The ingestion-boundary
 ;;                      analog of resolve-relation for an authoritative SQLite
-;;                      store (the notes store, keyed by canonical_name); #f for a
+;;                      store (beeatlas's notes store was the first, keyed by
+;;                      canonical_name; it is retired, ADR 0051 there); #f for a
 ;;                      plain file. UNLIKE the columns slot, the cache decision DOES
 ;;                      consult it: a keyed store's input address is the roll-up of
 ;;                      these pairs, NOT its raw file bytes — under SQLite WAL the

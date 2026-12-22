@@ -37,7 +37,7 @@ and, for `'code`, *how a change is named*.
 
 | Kind | What it is | How it is content-addressed |
 |---|---|---|
-| `'file` | A single file on disk. Also the shape of an authoritative **keyed store** (the notes SQLite leaf). | Its bytes — except a keyed store, addressed by the roll-up of its per-key digests ([`notes-digest.rkt`](../src/notes-digest.rkt), st-2k9). |
+| `'file` | A single file on disk. Also the shape of an authoritative **keyed store**: a file, such as a SQLite database, whose project answers for its contents per key (`resolve-store-keys`). | Its bytes — except a keyed store, addressed by the roll-up of its per-key digests ([`cache.rkt`](../src/cache.rkt), st-2k9). |
 | `'dir` | A directory **tree** — a data-dependent output *set* (e.g. per-species `notes/`, per-genus maps). | An order-independent digest over its sorted `(relpath → hash)` tree ([`tree-digest.rkt`](../src/tree-digest.rkt)); the per-file pairs give a per-key layer. |
 | `'db-relation` | A table/relation inside DuckDB. | A DuckDB order-independent row digest, plus per-column digests + counts ([`relation-digest.rkt`](../src/relation-digest.rkt), st-d5d/st-7vz). |
 | `'token` | A gate's proof-of-passing; has no bytes. | The recorded input address of its gate's last passing run ([`cache.rkt`](../src/cache.rkt), st-ysf). |

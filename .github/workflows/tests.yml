@@ -36,9 +36,9 @@ jobs:
       - name: Preflight (deps load)
         run: bash scripts/preflight.sh
 
-      # The DuckDB CLI. Four suites (fan-out-key, relation-digest, notes-digest,
+      # The DuckDB CLI. Three suites (fan-out-key, relation-digest,
       # corrections-drift) build their own hermetic fixtures THROUGH this binary and
-      # self-skip without it — 56 assertions that need no checkout and no fixture
+      # self-skip without it — assertions that need no checkout and no fixture
       # data, including the content-addressing soundness guards (st-ubo, st-8qj).
       #
       # PINNED, and the pin is load-bearing twice over. It is a downloaded binary, so

@@ -25,7 +25,7 @@ that consumes it.
 **The tempting reading is that git is the placeholder and a store is the
 destination.** Stelis already runs a forward-only authored store: beeatlas's notes
 store is written outside the build and read at the ingestion boundary per key
-([`notes-digest.rkt`](../../src/notes-digest.rkt), st-2k9). Pointing the same
+([`notes-digest.rkt`](https://github.com/rainhead/stelis/blob/180c67fb0efdab97a08f74f97ab0910047c270bc/src/notes-digest.rkt), st-2k9; since removed, st-hy1k). Pointing the same
 machinery at an overrides table is a small piece of work. That is precisely why it
 needs deciding rather than drifting — the cheapest path is to build it because we
 can.
