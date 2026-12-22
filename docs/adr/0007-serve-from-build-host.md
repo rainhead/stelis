@@ -6,7 +6,7 @@
 expired premise and corrects Model Y's cost line).
 **Amended:** 2026-08-01 (per-page provenance — see Amendment below; revises Model Y
 decision #1: the render returns to the graph as two nodes).
-**Amended:** 2026-12-22, proposed (provenance by species — see Amendment below; withdraws
+**Amended:** 2026-12-22 (provenance by species — see Amendment below; withdraws
 the 2026-08-01 per-page amendment: the render stays outside the graph).
 
 Resolves the open server pivot (`docs/server-pivot-discussion.md`) by splitting
@@ -296,8 +296,6 @@ decisions #2–#3, which this amendment does not touch.
   that invites a third attempt on the same unexamined grounds.
 
 ## Amendment — the render stays out; the data behind a page is recorded by species (2026-12-22, st-hdm)
-
-**Status:** proposed.
 
 This withdraws the 2026-08-01 amendment that would have brought the site render back as
 two nodes. That amendment asked for a stated reason if it was ever undone, so here it is:
