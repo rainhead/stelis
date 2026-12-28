@@ -351,4 +351,61 @@
                 ((fresh-observer) 'bouts)
                 (relation-digest (sqlite-db sq "orcasound") '("orcasound.bouts")))
 
+   ;; --- An empty write-ahead log is no log (st-mxr.5) ---------------------------------
+   (for ([db (list (sqlite-db sq "orcasound") (duckdb-db dk "register"))]
+         [log (list (string-append (path->string sq) "-wal")
+                    (string-append (path->string dk) ".wal"))])
+     (define kind (attached-db-type db))
+     (define (log! bytes) (call-with-output-file log #:exists 'truncate
+                            (lambda (o) (write-bytes bytes o))))
+     (when (file-exists? log) (delete-file log))
+     (define without (attached-content-key db))
+     (log! #"")
+     (test-equal? (format "~a: an empty log gives the key of no log" kind)
+                  (attached-content-key db) without)
+     (log! #"committed rows")
+     (test-false (format "~a: a log with something in it gives another key" kind)
+                 (equal? (attached-content-key db) without))
+     (delete-file log))
+
+   ;; The real case: a SQLite file in write-ahead-log mode whose writer has closed has no
+   ;; -wal, and DuckDB's scanner leaves an empty one behind, between the key taken before
+   ;; the scan and the key taken after. Bytes 18 and 19 of a SQLite file's header are what
+   ;; put it in that mode, so setting them needs no SQLite library.
+   (define walled (build-path tmp "walled.sqlite"))
+   (define walled-log (string-append (path->string walled) "-wal"))
+   (sqlite! walled "('b1', 'J pod', -122.5)")
+   (call-with-output-file walled #:exists 'update
+     (lambda (o) (file-position o 18) (write-bytes (bytes 2 2) o)))
+   (test-false "a closed writer leaves no log" (file-exists? walled-log))
+   (define walled-memo (build-path tmp "walled-memo"))
+   (define walled-entry (build-path walled-memo "orcasound.rktd"))
+   (define (observe-walled!)
+     (define-values (d _c)
+       (make-relation-observer '(bouts) (lambda (_) (sqlite-db walled "orcasound"))
+                               (lambda (_) '("orcasound.bouts"))))
+     (parameterize ([relation-memo-dir walled-memo]) (d 'bouts)))
+   (test-true "the first scan answers" (string? (observe-walled!)))
+   (test-equal? "the scan left an empty log" (and (file-exists? walled-log) (file-size walled-log)) 0)
+   (test-true "and its answer was stored all the same" (file-exists? walled-entry))
+
+   ;; The check after the scan still holds: a `duckdb' that changes the file's bytes as it
+   ;; finishes stands for a writer between the hash and the end of the scan.
+   (unless (eq? 'windows (system-type))
+     (define bin (build-path tmp "bin"))
+     (make-directory bin)
+     (define shim (build-path bin "duckdb"))
+     (display-to-file (format "#!/bin/sh\n'~a' \"$@\"\nstatus=$?\nprintf x >> '~a'\nexit $status\n"
+                              (path->string duckdb) (path->string walled))
+                      shim)
+     (file-or-directory-permissions shim #o755)
+     (when (file-exists? walled-entry) (delete-file walled-entry))
+     (define env (environment-variables-copy (current-environment-variables)))
+     (environment-variables-set! env #"PATH" (path->bytes bin))
+     (define size-before (file-size walled))
+     (parameterize ([current-environment-variables env])
+       (test-true "a scan the file changed under still answers" (string? (observe-walled!))))
+     (test-true "the file did change" (> (file-size walled) size-before))
+     (test-false "and nothing was stored" (file-exists? walled-entry)))
+
    (delete-directory/files tmp)])

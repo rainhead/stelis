@@ -58,6 +58,7 @@
          parquet-keys
          make-relation-observer
          observe-tables ; for its tests: the observer falls back silently when it fails
+         attached-content-key ; for its tests: the key the memo files observations under
          relation-memo-dir
          (struct-out attached-db)
          sqlite-db
@@ -444,7 +445,15 @@
 ;; The key is the file's sha1 and, when there is one, its write-ahead log's (SQLite's
 ;; -wal file, DuckDB's .wal): committed rows can sit in the log while the main file
 ;; holds still (st-2k9: beeatlas's notes
-;; store read as unchanged while its new rows were in the -wal). One entry per database, overwritten on a miss, so the memo never
+;; store read as unchanged while its new rows were in the -wal). An empty log holds no
+;; rows, so it gives the same key as no log at all (st-mxr.5). That matters for SQLite:
+;; a writer that closes its last connection deletes the -wal file, and DuckDB's sqlite
+;; scanner then creates an empty one when it opens the database and leaves it there.
+;; While the two states had different keys, the first scan after a writer closed always
+;; saw the key change under it, and never stored what it had read. The same rule is
+;; applied to DuckDB's .wal, which likewise holds nothing to replay when it is empty.
+;;
+;; One entry per database, overwritten on a miss, so the memo never
 ;; grows. On a miss the bytes are hashed again after the scan, and the entry is stored
 ;; only if they still match: a writer between the hash and the scan would otherwise
 ;; file one state's observations under another state's key.
@@ -460,7 +469,7 @@
   (with-handlers ([exn:fail:filesystem? (lambda (_) #f)])
     (and (file-exists? f)
          (string-append (call-with-input-file f sha1)
-                        (if (file-exists? wal)
+                        (if (and (file-exists? wal) (positive? (file-size wal)))
                             (string-append "+" (call-with-input-file wal sha1))
                             "")))))
 
