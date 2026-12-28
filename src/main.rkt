@@ -122,8 +122,10 @@
                      (report-dir dir)]
    #:multi
    [("--first") nm ("put the tasks NM needs first in the plan, then the rest: NM is an artifact or a task,"
-                    "and may be given more than once. In a build that runs one task at a time, NM's files"
-                    "then land as early as they can (salishsea's day files before its page tasks, st-8it)."
+                    "and may be given more than once: the order of the flags is the order of the tiers,"
+                    "each name's tasks not already placed, then the rest. In a build that runs one task"
+                    "at a time, the first NM's files then land as early as they can (salishsea's day"
+                    "files before its page tasks, st-8it)."
                     "Changes the ORDER only, never which tasks run; but --from's suffix follows the order")
                 (first-names (append (first-names) (list (string->symbol nm))))]
    #:args names
@@ -445,12 +447,13 @@
   (if (all?)
       (values (topo-sort G
                          (list->set (hash-keys (graph-tasks G)))
-                         #:first (first-set))
+                         #:first (first-tiers))
               (set))
-      (plan G name #:first (first-set))))
+      (plan G name #:first (first-tiers))))
 
-;; first-set : -> (setof symbol) — the tasks --first puts ahead of the rest (st-8it)
-(define (first-set) (first-tasks G (first-names)))
+;; first-tiers : -> (listof (setof symbol)) — the tasks each --first puts ahead of
+;; the rest, in the order the flags were given (st-8it, st-mxr.3)
+(define (first-tiers) (first-tasks G (first-names)))
 
 ;; Restrict a plan to the suffix beginning at --from, or to --downstream's task and
 ;; its transitive consumers, when given. Used by --build (what runs), --commands
@@ -1079,7 +1082,7 @@
   [(eq? (mode) 'verify)
    ;; st-6qc: same guard as --build — the plan verify will run must have
    ;; verifiable file/dir outputs.
-   (define-values (ordered _pruned) (plan G name #:first (first-set)))
+   (define-values (ordered _pruned) (plan G name #:first (first-tiers)))
    (define to-run (plan-suffix ordered))
    (check-output-paths-resolvable G to-run benv)
    ;; st-dtq (1): compare the TARGET's on-disk file/dir, not a hardcoded
@@ -1199,7 +1202,7 @@
    (define required
      (for/fold ([s (set)]) ([a (in-list targets)])
        (set-union s (required-tasks G a))))
-   (define to-run (plan-suffix (topo-sort G required #:first (first-set))))
+   (define to-run (plan-suffix (topo-sort G required #:first (first-tiers))))
    (unless (memq subject-task to-run)
      (error 'stelis "--why ~a: task ~a is not in the scope~a"
             name subject-task (scope-note)))
