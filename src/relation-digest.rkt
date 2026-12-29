@@ -328,7 +328,10 @@
 ;; observer never knows less than they did.
 
 ;; One table's observation: its digest "<rows>:<sum>", its row count, and its
-;; per-column parts ("<table>.<column>" . "<digest>:<count>"), or 'absent.
+;; per-column parts ("<table>.<column>" . "<digest>:<count>"). The parts are #f
+;; when nobody wanted the table's columns, which is not the same as '(), the parts
+;; of a table that has no column to digest. A table that isn't there is 'absent
+;; instead of a table-obs.
 (struct table-obs (digest rows columns))
 
 ;; batch-columns-query : db (listof string) -> string
@@ -345,10 +348,11 @@
    (string-join (for/list ([t (in-list tables)]) (string-append "'" t "'")) ", ")
    ") ORDER BY 1, column_name;"))
 
-;; batch-values-query : (listof (cons string (listof string))) -> string
+;; batch-values-query : (listof (cons string (or/c (listof string) #f))) -> string
 ;; "D|<table>|<rows>:<sum>" per table, "N|<table>|<count>" per table, and
-;; "C|<table>.<column>|<digest>:<count>" per column: the expressions of
-;; table-digest-subquery, table-rowcount and columns-query, unchanged.
+;; "C|<table>.<column>|<digest>:<count>" per column listed (none for a table paired
+;; with #f): the expressions of table-digest-subquery, table-rowcount and
+;; columns-query, unchanged.
 ;;
 ;; Capped, as salishsea's scripts are, for a 1 GB machine with Racket resident
 ;; beside it: uncapped, DuckDB scans the whole database with every core and keeps
@@ -365,7 +369,7 @@
        (append
         (list (string-append "SELECT 'D|" t "|' || " (table-digest-subquery t))
               (string-append "SELECT 'N|" t "|' || count(*)::VARCHAR FROM " t))
-        (for/list ([col (in-list (cdr tc))])
+        (for/list ([col (in-list (or (cdr tc) '()))])
           (string-append
            "SELECT 'C|" t "." col "|' || "
            "coalesce(sum(" ROW-HASH "(to_json(" (quote-ident col) ")::VARCHAR))::VARCHAR, '0') || ':' || "
@@ -373,9 +377,11 @@
     "\nUNION ALL\n")
    ";"))
 
-;; observe-tables : db (listof string) -> (or/c (hash string -> (or/c table-obs 'absent)) #f)
-;; Every table's observation in two launches, or #f when either launch fails.
-(define (observe-tables db tables)
+;; observe-tables : db (listof string) [(string -> boolean)]
+;;   -> (or/c (hash string -> (or/c table-obs 'absent)) #f)
+;; Every table's observation in two launches, or #f when either launch fails. A
+;; table `columns?' answers #f for gets its digest and row count only (st-mxr.6).
+(define (observe-tables db tables [columns? (lambda (_) #t)])
   (define col-out (query-db db (batch-columns-query db tables)))
   (and col-out
        (let* ([cols-of
@@ -386,9 +392,10 @@
               ;; table-columns' filter, over its order (the CLI's ORDER BY column_name)
               [present
                (for/list ([t (in-list tables)] #:when (hash-has-key? cols-of t))
-                 (cons t (filter (lambda (c) (and (not (string-prefix? c "_dlt_"))
-                                                  (regexp-match? sql-identifier? c)))
-                                 (reverse (hash-ref cols-of t)))))]
+                 (cons t (and (columns? t)
+                              (filter (lambda (c) (and (not (string-prefix? c "_dlt_"))
+                                                       (regexp-match? sql-identifier? c)))
+                                      (reverse (hash-ref cols-of t))))))]
               [val-out (if (null? present) "" (query-db db (batch-values-query present)))])
          (and val-out
               (let ([values-of
@@ -405,15 +412,16 @@
                      (if cols
                          (table-obs (value "D" t)
                                     (value "N" t)
-                                    (for/list ([c (in-list (cdr cols))])
-                                      (define part (string-append t "." c))
-                                      (cons part (value "C" part))))
+                                    (and (cdr cols)
+                                         (for/list ([c (in-list (cdr cols))])
+                                           (define part (string-append t "." c))
+                                           (cons part (value "C" part)))))
                          'absent))))
                 ;; every value the query should have printed, or no answer at all
                 (and (for/and ([o (in-hash-values result)])
                        (or (eq? o 'absent)
                            (and (table-obs-digest o) (table-obs-rows o)
-                                (andmap cdr (table-obs-columns o)))))
+                                (andmap cdr (or (table-obs-columns o) '())))))
                      result))))))
 
 ;; obs->digest : (listof string) (listof table-obs) -> string
@@ -477,7 +485,14 @@
   (define dir (relation-memo-dir))
   (and dir (build-path dir (string-append (attached-db-alias db) ".rktd"))))
 
-;; the entry: (list key (list table digest rows ((part . value) ...)) or (list table 'absent) ...)
+;; the entry: (list key table-entry ...), where a table-entry is one of
+;;   (list table digest rows ((part . value) ...))
+;;   (list table digest rows)   ; the columns were not observed (st-mxr.6)
+;;   (list table 'absent)
+;; An entry written before st-mxr.6 always has the column list, so it reads as it
+;; did. The columns are left off, not written as #f, so that an engine from before
+;; st-mxr.6 reading a newer entry fails to parse it, which is a miss, rather than
+;; reading #f as a list of parts.
 (define (read-memo file key)
   (with-handlers ([(lambda (_) #t) (lambda (_) #f)])
     (and file (file-exists? file)
@@ -487,7 +502,8 @@
                   (values (car e)
                           (if (eq? (cadr e) 'absent)
                               'absent
-                              (table-obs (cadr e) (caddr e) (cadddr e))))))))))
+                              (table-obs (cadr e) (caddr e)
+                                         (and (pair? (cdddr e)) (cadddr e)))))))))))
 
 (define (write-memo! file key result)
   (with-handlers ([exn:fail? void])   ; a memo that can't be written is a miss next time
@@ -496,31 +512,44 @@
       (lambda (out _)
         (write (cons key
                      (for/list ([(t o) (in-hash result)])
-                       (if (eq? o 'absent)
-                           (list t 'absent)
-                           (list t (table-obs-digest o) (table-obs-rows o) (table-obs-columns o)))))
+                       (cond
+                         [(eq? o 'absent) (list t 'absent)]
+                         [(table-obs-columns o)
+                          (list t (table-obs-digest o) (table-obs-rows o) (table-obs-columns o))]
+                         [else (list t (table-obs-digest o) (table-obs-rows o))])))
                out)))))
 
-;; observe-tables/memo : like observe-tables, remembering an attached file's answers
-(define (observe-tables/memo db tables)
+;; observe-tables/memo : like observe-tables, remembering an attached file's answers.
+;; What is held answers only if it has every table asked about, with columns for
+;; each one whose columns are wanted now; otherwise all of them are scanned. A scan
+;; that did not want a table's columns keeps the ones already held for the same
+;; bytes, so the entry never loses them.
+(define (observe-tables/memo db tables columns?)
   (define file (and (attached-db? db) (memo-file db)))
   (define key (and file (attached-content-key db)))
   (define held (and key (read-memo file key)))
+  (define (answers? t)
+    (define o (hash-ref held t #f))
+    (and o (or (eq? o 'absent) (not (columns? t)) (table-obs-columns o)) #t))
   (cond
-    [(and held (for/and ([t (in-list tables)]) (hash-has-key? held t)))
+    [(and held (andmap answers? tables))
      (for/hash ([t (in-list tables)]) (values t (hash-ref held t)))]
     [else
-     (define result (observe-tables db tables))
+     (define result (observe-tables db tables columns?))
      (when (and result key (equal? key (attached-content-key db)))
        ;; the same bytes: keep what was held for other tables too
-       (write-memo! file key (if held
-                                 (for/fold ([h held]) ([(t o) (in-hash result)]) (hash-set h t o))
-                                 result)))
+       (write-memo! file key (for/fold ([h (or held (hash))]) ([(t o) (in-hash result)])
+                               (define before (hash-ref h t #f))
+                               (hash-set h t (if (and (table-obs? o) (not (table-obs-columns o))
+                                                      (table-obs? before))
+                                                 before
+                                                 o)))))
      result]))
 
 ;; make-relation-observer :
 ;;   (listof symbol) (symbol -> (or/c db #f)) (symbol -> (or/c (listof string) #f))
 ;;   [#:pending? (symbol -> boolean)]
+;;   [#:columns-wanted? (symbol -> boolean)]
 ;;   -> (values (symbol -> (or/c string #f))
 ;;              (symbol -> (or/c (listof (cons string string)) #f)))
 ;; A project's two relation resolvers (resolve-relation, resolve-relation-columns)
@@ -539,9 +568,20 @@
 ;; batch: if one is being asked before its producer ran, so will the rest be
 ;; (--explain, a target that leaves the boundary out), and the point of the batch
 ;; is to answer them in one launch rather than one each.
+;;
+;; `columns-wanted?' says whose columns a batch should digest (st-mxr.6). Every
+;; relation's are wanted unless the project says otherwise. It can say no for a
+;; relation it records by key, because the engine asks resolve-store-keys first
+;; (cache.rkt's artifact-key-parts) and never reads that relation's columns. A
+;; table gets column digests if any relation in the batch that uses it wants them.
+;; The answer never changes what a resolver returns, only when the work is done:
+;; asked for columns it did not observe, the second resolver computes them then,
+;; with relation-columns, and holds them like any other answer.
 (define (make-relation-observer relations db-of tables-of
-                                #:pending? [pending? (lambda (_) #f)])
-  ;; artifact -> (vector generation digest columns)
+                                #:pending? [pending? (lambda (_) #f)]
+                                #:columns-wanted? [columns-wanted? (lambda (_) #t)])
+  ;; artifact -> (vector generation digest columns), where columns is 'unobserved
+  ;; until someone asks for those of a relation the batch digested without them
   (define memo (make-hasheq))
   ;; artifact -> the relations sharing a table with it, itself included
   (define overlaps (make-hasheq))
@@ -571,22 +611,42 @@
       (define gens (for/list ([r (in-list wanted)]) (generation r)))
       (define all-tables (remove-duplicates (append* (map tables-of wanted))))
       (define ok-tables (filter (lambda (t) (regexp-match? qualified-name? t)) all-tables))
-      (define batch (and (pair? ok-tables) (observe-tables/memo db ok-tables)))
+      (define column-tables
+        (for*/hash ([r (in-list wanted)] #:when (columns-wanted? r)
+                    [t (in-list (or (tables-of r) '()))])
+          (values t #t)))
+      (define batch
+        (and (pair? ok-tables)
+             (observe-tables/memo db ok-tables (lambda (t) (hash-ref column-tables t #f)))))
       (for ([r (in-list wanted)] [g (in-list gens)])
         (define tables (tables-of r))
         (define obs (and batch (pair? tables)
                          (for/list ([t (in-list tables)]) (hash-ref batch t #f))))
         (cond
           [(and obs (andmap table-obs? obs))
-           (hash-set! memo r (vector g (obs->digest tables obs) (obs->columns tables obs)))]
+           (hash-set! memo r (vector g (obs->digest tables obs)
+                                     (if (andmap table-obs-columns obs)
+                                         (obs->columns tables obs)
+                                         'unobserved)))]
           [(and obs (andmap values obs))
            ;; a table isn't there: what the one-relation functions answer then
            (hash-set! memo r (vector g #f #f))]
           [else
-           (hash-set! memo r (vector g (relation-digest db tables) (relation-columns db tables)))]))))
+           (hash-set! memo r (vector g (relation-digest db tables)
+                                     (if (columns-wanted? r)
+                                         (relation-columns db tables)
+                                         'unobserved)))]))))
   (define (lookup a i)
     (unless (current? a) (fill! a))
     (define m (hash-ref memo a #f))
     (and m (current? a) (vector-ref m i)))
+  (define (lookup-columns a)
+    (define columns (lookup a 2))
+    (cond
+      [(eq? columns 'unobserved)
+       (define observed (relation-columns (db-of a) (tables-of a)))
+       (vector-set! (hash-ref memo a) 2 observed)
+       observed]
+      [else columns]))
   (values (lambda (a) (lookup a 1))
-          (lambda (a) (lookup a 2))))
+          lookup-columns))
