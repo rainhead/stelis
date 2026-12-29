@@ -408,4 +408,103 @@
      (test-true "the file did change" (> (file-size walled) size-before))
      (test-false "and nothing was stored" (file-exists? walled-entry)))
 
+   ;; --- Columns only where they are wanted (st-mxr.6) ------------------------------
+   ;; A relation the project records by key never has its columns read, so the batch
+   ;; can leave them out. A `duckdb' that logs its arguments shows what it asked.
+   (ddl! db (string-append
+             "CREATE TABLE s.keyed (k INTEGER, secret_col VARCHAR); INSERT INTO s.keyed VALUES (1, 'a');"
+             "CREATE TABLE s.plain (k INTEGER, seen_col VARCHAR); INSERT INTO s.plain VALUES (1, 'a');"))
+   (define crels (hash 'keyed '("s.keyed") 'plain '("s.plain")))
+   (define (observer relations database tables-by #:wanted? [wanted? (lambda (_) #t)])
+     (make-relation-observer relations (lambda (_) database) (lambda (a) (hash-ref tables-by a))
+                             #:columns-wanted? wanted?))
+   (define (not-keyed a) (not (eq? a 'keyed)))
+   (define-values (all-digest all-columns) (observer '(keyed plain) db crels))
+
+   ;; run `thunk' with a logging duckdb first on PATH; its answer and the log
+   (define (logged thunk)
+     (define bin (make-temporary-file "bin-~a" 'directory tmp))
+     (define log (build-path bin "log"))
+     (display-to-file (format "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '~a'\nexec '~a' \"$@\"\n"
+                              (path->string log) (path->string duckdb))
+                      (build-path bin "duckdb"))
+     (file-or-directory-permissions (build-path bin "duckdb") #o755)
+     (define env (environment-variables-copy (current-environment-variables)))
+     (environment-variables-set! env #"PATH" (path->bytes bin))
+     (define answer (parameterize ([current-environment-variables env]) (thunk)))
+     (values answer (if (file-exists? log) (file->string log) "")))
+
+   (unless (eq? 'windows (system-type))
+     (define-values (some-digest some-columns) (observer '(keyed plain) db crels #:wanted? not-keyed))
+     (define-values (answer batch-log) (logged (lambda () (some-digest 'keyed))))
+     (test-equal? "unwanted columns: the digest is the default observer's" answer (all-digest 'keyed))
+     (test-true "the batch digested the table" (string-contains? batch-log "'D|s.keyed|'"))
+     (test-false "with no expression for its columns" (string-contains? batch-log "secret_col"))
+     (test-true "while the other table's are there" (string-contains? batch-log "seen_col"))
+     (define-values (_digest digest-log) (logged (lambda () (some-digest 'keyed))))
+     (test-equal? "asking for the digest again launches nothing" digest-log "")
+     (define-values (columns column-log) (logged (lambda () (some-columns 'keyed))))
+     (test-equal? "asked for after all, the columns are the default observer's"
+                  columns (all-columns 'keyed))
+     (test-true "computed then" (string-contains? column-log "secret_col"))
+     (define-values (_again again-log) (logged (lambda () (some-columns 'keyed))))
+     (test-equal? "and held" again-log "")
+     (test-equal? "a wanted relation: the same digest" (some-digest 'plain) (all-digest 'plain))
+     (test-equal? "and columns" (some-columns 'plain) (all-columns 'plain))
+     (ddl! db "UPDATE s.keyed SET secret_col = 'b';")
+     (note-written! '(keyed))
+     (test-equal? "a write releases columns computed on demand too"
+                  (some-columns 'keyed) (relation-columns db '("s.keyed"))))
+
+   ;; Two relations over one table: one wanting its columns is enough.
+   (unless (eq? 'windows (system-type))
+     (define shared (hash 'keyed '("s.keyed") 'also '("s.keyed")))
+     (define-values (d c) (observer '(keyed also) db shared #:wanted? not-keyed))
+     (define-values (_answer batch-log) (logged (lambda () (d 'keyed))))
+     (test-true "a shared table's columns are in the batch" (string-contains? batch-log "secret_col"))
+     (for ([a (in-list '(keyed also))])
+       (define-values (columns log) (logged (lambda () (c a))))
+       (test-equal? (format "~a: its columns are relation-columns'" a)
+                    columns (relation-columns db '("s.keyed")))
+       (test-equal? (format "~a: with no further launch" a) log "")
+       (test-equal? (format "~a: and its digest is relation-digest's" a)
+                    (d a) (relation-digest db '("s.keyed")))))
+
+   ;; --- and in the memo, for an attached file of either kind -----------------------
+   (sqlite! sq "('b1', 'J pod', -122.5)")
+   (duck! dk "('b1', 'J pod', -122.5)")
+   (for ([file (list (sqlite-db sq "orcasound") (duckdb-db dk "register"))]
+         [table (list "orcasound.bouts" "register.bouts")])
+     (define alias (attached-db-alias file))
+     (define one (hash 'bouts (list table)))
+     (define wanted-columns (relation-columns file (list table)))
+     (define memo-dir (make-temporary-file "memo-~a" 'directory tmp))
+     (define entry (build-path memo-dir (string-append alias ".rktd")))
+     (define (held) (cdr (call-with-input-file entry read)))
+     (parameterize ([relation-memo-dir memo-dir])
+       (define-values (d1 _c1) (observer '(bouts) file one #:wanted? (lambda (_) #f)))
+       (test-equal? (format "~a: digest without columns" alias)
+                    (d1 'bouts) (relation-digest file (list table)))
+       (test-equal? (format "~a: the entry leaves the columns off" alias) (length (car (held))) 3)
+       ;; (b) the same bytes, columns now wanted: scanned for, not answered empty
+       (define-values (_d2 c2) (observer '(bouts) file one))
+       (test-equal? (format "~a: a hit without columns is a miss for them" alias)
+                    (c2 'bouts) wanted-columns)
+       (test-equal? (format "~a: and the entry now has them" alias) (length (car (held))) 4)
+       ;; (a) an entry with columns, the shape written before, answers as it did
+       (define d (call-with-input-file entry read))
+       (call-with-output-file entry #:exists 'truncate
+         (lambda (o) (write (list (car d) (list table "1:2" "1" '(("t.c" . "TAMPERED")))) o)))
+       (define-values (_d3 c3) (observer '(bouts) file one))
+       (test-equal? (format "~a: a four-part entry is a hit, columns and all" alias)
+                    (c3 'bouts) (list (cons (string-append table ".*") "1") '("t.c" . "TAMPERED")))
+       ;; (c) a later scan without columns (another table is new to the memo) keeps them
+       (define-values (d4 _c4)
+         (observer '(bouts gone) file (hash-set one 'gone (list (string-append alias ".nope")))
+                   #:wanted? (lambda (_) #f)))
+       (void (d4 'bouts))
+       (test-equal? (format "~a: that scan rewrote the entry" alias) (length (held)) 2)
+       (test-equal? (format "~a: and kept the columns it held" alias)
+                    (cadddr (assoc table (held))) '(("t.c" . "TAMPERED")))))
+
    (delete-directory/files tmp)])
