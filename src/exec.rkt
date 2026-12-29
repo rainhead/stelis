@@ -371,7 +371,8 @@
 ;; timing->string : (hash symbol -> milliseconds) (or/c peak? #f) -> string
 ;; One task's phases, in the order they happen, each to a tenth of a second, and
 ;; the memory it took at its peak while running (st-1hi.1):
-;; "deciding 0.4 s · running 2.1 s · observing 1.3 s · peak 412 MB". A phase that
+;; "deciding 0.4 s · running 2.1 s · observing 1.3 s · peak 412 MB". Deciding
+;; includes settling whether a run may be partial. A phase that
 ;; didn't happen (a cached task neither runs nor is observed) is left out.
 (define (timing->string timing [pk #f])
   (string-join
@@ -436,7 +437,8 @@
     (define blockers (blockers-of g name status))
     (unless yielded? (set! yielded? (and (yield?) #t)))
     ;; Where this task's wall time went (build-timing): deciding whether it runs
-    ;; (addressing its inputs), running it, and observing what it produced. Printed
+    ;; (addressing its inputs) and how much of it (st-mxr.7: a partial rebuild's
+    ;; keys and merge basis), running it, and observing what it produced. Printed
     ;; with each task, so the build's own costs are visible beside its tasks'.
     (define timing (make-hasheq))
     (define (timed! phase thunk)
@@ -518,6 +520,7 @@
         [(rule-check? (task-invoke t))
          (define rc (task-invoke t))
          (printf "\n▶ ~a  [rule: ~a]\n" name (rule-check-label rc))
+         (flush-output)
          (define-values (ok+note pk)
            (timed! 'running
                    (lambda ()
@@ -542,6 +545,7 @@
         [(derivation? (task-invoke t))
          (define d (task-invoke t))
          (printf "\n▶ ~a  [derivation: ~a]\n" name (derivation-label d))
+         (flush-output)
          (define-values (ok+note pk)
            (timed! 'running
                    (lambda ()
@@ -563,10 +567,16 @@
         [else
          (define rt (hash-ref runtimes (recipe-runtime (task-invoke t))))
          (printf "\n▶ ~a  [~a]\n" name (runtime-label rt))
+         ;; flushed now, as run-task flushes at launch: what follows can take seconds
+         (flush-output)
          ;; partial rebuild (st-pd1): the caller's (rebuild . removed) for this task,
          ;; or #f for a full rebuild. Only honored on a verified merge basis (st-243).
-         (define rk-wanted (and env (rebuild-keys-of name)))
-         (define rk (and rk-wanted (prior-complete-build? g name env) rk-wanted))
+         ;; Both calls read files (the second hashes every file of the 'dir
+         ;; outputs), so they count as deciding (st-mxr.7).
+         (define rk-wanted (timed! 'deciding (lambda () (and env (rebuild-keys-of name)))))
+         (define rk (and rk-wanted
+                         (timed! 'deciding (lambda () (prior-complete-build? g name env)))
+                         rk-wanted))
          (cond
            [rk
             (printf "  ⇒ partial: rebuilding ~a key(s)~a\n"

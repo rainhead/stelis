@@ -41,8 +41,8 @@
    ;; st-243: a partial run merges into any output directory that exists, without
    ;; checking it against its last receipt
    (mutant "st-243" "exec.rkt"
-           "(define rk (and rk-wanted (prior-complete-build? g name env) rk-wanted))"
-           "(define rk (and rk-wanted (for/and ([o (in-list (task-outputs t))]) (let ([p (env-resolve env o)]) (and p (directory-exists? p)))) rk-wanted))"
+           "(timed! 'deciding (lambda () (prior-complete-build? g name env)))"
+           "(for/and ([o (in-list (task-outputs t))]) (let ([p (env-resolve env o)]) (and p (directory-exists? p))))"
            "keyed+unkeyed")))
 
 (define copy (make-temporary-file "stelis-mutants-~a" 'directory))

@@ -173,3 +173,56 @@ SH
   (check-equal? (content3 "b") "b:v2" "and the changed key rebuilt too")
   (check-equal? (content3 "a") "a:v1" "while an untouched key merged through")
   (delete-directory/files root3))
+
+;; --- The work before a partial rebuild shows (st-mxr.7) ------------------------
+;; Finding the keys and checking the merge basis read files and can take seconds,
+;; so they count as deciding, and the '▶' line is in the log before they start.
+(let* ([root4 (make-temporary-file "stelis-partial-timing-~a" 'directory)]
+       [out4 (build-path root4 "out")]
+       [src4 (build-path root4 "src.txt")]
+       [log (build-path root4 "build.log")]
+       ;; set by the third build's hook: the next question about where `maps'
+       ;; is comes from prior-complete-build?, which then waits
+       [slow-resolve? #f]
+       [resolve4 (lambda (a export-dir)
+                   (when (and slow-resolve? (eq? a 'maps))
+                     (set! slow-resolve? #f)
+                     (sleep 0.5))
+                   (case a [(maps) (build-path export-dir "maps")] [(src) src4] [else #f]))]
+       [env4 (make-build-env resolve4 out4 (build-path root4 "cache"))])
+  (make-directory out4)
+  ;; build once with `tag', logging to a file (block-buffered, as a piped log is),
+  ;; and answer the log
+  (define (build! tag hook)
+    (display-to-file tag src4 #:exists 'replace)
+    (call-with-output-file log #:exists 'truncate
+      (lambda (port)
+        (parameterize ([current-output-port port])
+          (define-values (_s _r)
+            (run-plan g2 '(export) runtimes
+                      #:env (list (cons "EXPORT_DIR" (path->string out4)) (cons "TAG" tag))
+                      #:context env4
+                      #:state-dir (build-path root4 ".stelis")
+                      #:rebuild-keys-of hook))
+          (void))))
+    (file->string log))
+  (define (deciding-seconds text)
+    (string->number (cadr (regexp-match #rx"deciding ([0-9.]+) s" text))))
+  (build! "v1" (lambda (_) #f))
+
+  (define seen-at-hook #f)
+  (define slow-keys
+    (build! "v2" (lambda (_)
+                   (set! seen-at-hook (file->string log))
+                   (sleep 0.5)
+                   (cons '("b") '()))))
+  (check-true (regexp-match? #rx"▶ export" seen-at-hook)
+              "the task's line is flushed before the work that precedes its launch")
+  (check-true (>= (deciding-seconds slow-keys) 0.5) "finding the rebuild keys counts as deciding")
+
+  (define slow-basis
+    (build! "v3" (lambda (_) (set! slow-resolve? #t) (cons '("b") '()))))
+  (check-true (regexp-match? #rx"partial: rebuilding 1 key" slow-basis) "the run was partial")
+  (check-false slow-resolve? "the merge-basis check asked where the 'dir is")
+  (check-true (>= (deciding-seconds slow-basis) 0.5) "checking the merge basis counts as deciding")
+  (delete-directory/files root4))
