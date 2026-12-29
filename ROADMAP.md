@@ -76,8 +76,9 @@ waiting on it should be *recorded*, not built — which is exactly what the slot
 rule at the bottom already said, now applied to Stelis's own build features. The
 entries are unchanged; what changed is that they need a pull to start.
 
-- **Serve from the build host (ADR 0007)** — **delivered.** beeatlas.net serves
-  from an Apache vhost on maderas over a directory Stelis owns (st-bgy);
+- **Serve from the build host (ADR 0007)** — **delivered.** beeatlas.net was
+  served from an Apache vhost on maderas over a directory Stelis owns (st-bgy),
+  until BeeAtlas left that server, since retired, on 2026-10-23;
   S3/CloudFront left the serving path and the `/api/notes` kludge is gone
   (st-vjd); a note write commits, then synchronously publishes before responding
   — reload-sees-it as a build property (st-nee). The render itself LEFT the graph
