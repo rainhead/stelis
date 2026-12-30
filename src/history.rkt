@@ -289,9 +289,11 @@
 ;; the payload — because the version is a field INSIDE the snapshot value
 ;; (model.rkt's GRAPH-SNAPSHOT-VERSION) and the hash is the filename, verifiable by
 ;; re-hashing the bytes rather than by trusting a field that sits next to them.
-;; A build that reused stored hashes for the files of its 'dir artifacts
-;; (--reuse-dir-hashes, st-mxr.10) says so on its line. Like 'project, the field is
-;; additive, and it is written only when true, so other lines are as they were.
+;; A build that was allowed to reuse stored hashes for the files of its 'dir
+;; artifacts (--reuse-dir-hashes, st-mxr.10) says so on its line. The field says
+;; reuse was possible, not that any hash was reused: the count is printed with the
+;; build and is not recorded. Like 'project, the field is additive, and it is
+;; written only when true, so other lines are as they were.
 (define (history-append! state-dir target g epoch records
                          #:project [project LEGACY-PROJECT]
                          #:recorded-at [recorded-at (current-seconds)]
