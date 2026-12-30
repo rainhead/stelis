@@ -91,6 +91,7 @@ bd close <id>           # Complete work
   for conflicts and pushes the Dolt data plane to `refs/dolt/data` on this repo's
   GitHub remote; it never touches `refs/heads/main`. Sync after filing or closing
   issues and before ending a session (the SessionStart hook syncs too) — un-pushed beads live only in `.beads/embeddeddolt/` on one machine.
-  This is the **one** exception to the global "push only when asked" rule, which
-  still governs `git push` of code.
+  A `git push` of code follows the global CLAUDE.md instead: a reviewed branch
+  is pushed and its pull request opened without asking, and Peter says when to
+  merge.
 <!-- END BEADS INTEGRATION -->
