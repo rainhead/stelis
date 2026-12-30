@@ -68,3 +68,67 @@ Three things argued it out of the freshness path:
   observation log, not a rework of freshness.
 - No change to `cache.rkt`'s role or the existing input fingerprint (ADR 0001/
   0003) — this ADR records what st-sds must **not** add.
+
+## Amendment 2026-12-29: a build may reuse a file's stored hash (st-mxr.10)
+
+**The decision.** In a `--build` given `--reuse-dir-hashes`, a file of a `'dir`
+artifact is not read when the engine holds its content hash and `stat` says the
+file is as it was when that hash was taken: the same size, modification time,
+change time (both in nanoseconds), inode and device, with the hash taken at least
+two seconds after both times. The stored hash is used in the file's place. Every
+other build reads every file and replaces the stored hashes
+([`dir-hash-store.rkt`](../../src/dir-hash-store.rkt)). A file's address is still
+its content hash. What `stat` says decides only whether a stored hash may be
+reused.
+
+It applies to the files of directory artifacts and to nothing else. A SQLite or
+DuckDB mirror is overwritten in place by another process outside the build lock,
+and an unclean shutdown can leave new bytes under old times. A plain `'file`
+input may live in the image, where a deploy can repeat a file's size,
+modification time and inode. Code files are few and small.
+
+**Why.** salishsea publishes a saved sighting by rewriting one day file, and the
+build then hashed the other 4,305 files of `days/` before the run, after it, and
+again for the tasks that read it. The user's bar is that a saved sighting is
+published within three seconds (st-mxr).
+
+**What this contradicts.** Each of these holds without the flag and is weakened
+under it, for the files of directory artifacts:
+
+- decision 1 above, "never a clock": whether a file is read now depends on its
+  times and on the clock when its hash was taken;
+- decision 4 above, "an optimization over the content truth, never the truth": a
+  reused hash is taken as the file's content without checking it;
+- [ADR 0003](0003-early-cutoff.md) decision 2, "after a clean run, the task's
+  outputs are content-hashed": a file the run did not touch contributes the hash
+  taken earlier;
+- [ADR 0015](0015-a-task-is-told-which-inputs-changed.md) decision 2, recorded
+  outputs that are "present, and digesting to what the last clean run recorded",
+  and the definition of `prior-complete-build?` in
+  [`exec.rkt`](../../src/exec.rkt), which asks for each `'dir` output's current
+  tree digest: the digest may be made from stored hashes;
+- the comment in [`written.rkt`](../../src/written.rkt) that a cached observation
+  never outlives the build that made it, and the comment at `dir-tree-hashes` in
+  [`cache.rkt`](../../src/cache.rkt) that a directory nobody in the build wrote is
+  walked on every ask: a stored hash outlives its build. The walk still happens,
+  so a new or missing file is always seen, but an unchanged file is not read.
+
+**What it assumes.** No writer of these directories writes through a shared memory
+mapping. A second store to a page that is already dirty changes the file's bytes
+and none of the five fields (tried on ext4). It also assumes that the file times
+and the engine's clock are the same machine's clock, as they are on a local
+filesystem. The two seconds cover a write made in the same tick of the kernel's
+clock as the write before it. Stored hashes from before a reboot are discarded,
+and where the boot id cannot be read (macOS) nothing is reused.
+
+**What a wrong reuse costs.** Nothing reports it. The next build without the flag
+reads the file, finds that its hash differs from what was recorded, and reruns the
+task that produced the file, or for a directory no task produces the tasks that
+read it. The rerun overwrites the wrong result, and that is the whole correction.
+It reaches only the directories that build asks about, in the state directory and
+export directory it is run with. And it does not happen if the bytes return to
+what the reused hash describes before that build: then the record is right again,
+and whatever ran in between keeps what it read.
+
+So a project passes the flag only where a build without it also runs regularly
+over the same directories.

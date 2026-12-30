@@ -116,7 +116,10 @@ Each of these is decided. The reason is recorded so it isn't relitigated.
   reproducibility failure in the pipelines (which Python, which dbt, which stale
   copy) traces to a hermeticity gap. This is the north star the rest serve.
 - **Content-addressed, not timestamped.** Change is measured by the hash of
-  content, not mtime. Datasets are modeled functionally as transformations over
+  content, not mtime. (A build may be told to reuse a file's stored hash when
+  `stat` says it has not changed:
+  [ADR 0005's 2026-12-29 amendment](docs/adr/0005-freshness-vs-versioning.md).)
+  Datasets are modeled functionally as transformations over
   other datasets, versioned by hash; this refines down toward records as
   functions of records and attributes as functions of attributes, landing at a
   conventional Datalog domain model. Where "the hash of content" is *heading* is
