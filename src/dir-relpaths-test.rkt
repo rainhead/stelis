@@ -63,6 +63,14 @@
    (lambda () (parameterize ([current-directory base]) (proc base)))
    (lambda () (delete-directory/files base))))
 
+;; Names that are not ASCII are created from their UTF-8 bytes, so that the file
+;; on disk has the same name in every locale.  The listing is not the same: in a
+;; C locale, such as the one in Stelis's image, the walk lists each byte of a
+;; non-ASCII character as U+FFFD, so what is expected here is whatever
+;; `path->string' makes of those bytes.
+(define (utf-8-path name)
+  (bytes->path (string->bytes/utf-8 name)))
+
 ;; The cases ------------------------------------------------------------------
 
 (call-in-temporary-directory
@@ -81,7 +89,8 @@
    (put "t/assets/bundle.js")
    (put "t/assets/deeper/chunk.js")
    (put "t/assetsX.html")
-   (put "t/ spaced é")
+   (define spaced (utf-8-path " spaced é"))
+   (put (build-path "t" spaced))
    (put "t/back\\slash")
    (put "t/new\nline")
    (put "t/~tilde")
@@ -91,7 +100,8 @@
    (define assets '("assets/bundle.js" "assets/deeper/chunk.js"))
    (define (listing #:without [without '()])
      (remove* without
-              (append '(" spaced é" ".hidden" "Z" "a")
+              (append (list (path->string spaced))
+                      '(".hidden" "Z" "a")
                       assets
                       '("assetsX.html" "back\\slash" "dlink/r" "flink"
                         "new\nline" "sub/b" "sub/deep/c" "~tilde"))))
@@ -232,7 +242,7 @@
   (define every '())     ; every path created, a candidate for exclusion
   (let fill ([dir (build-path (current-directory) "t")] [depth 0])
     (make-directory dir)
-    (for ([name (in-list '("a" "a.x" "ab" "b" "c d" "é"))]
+    (for ([name (in-list (list "a" "a.x" "ab" "b" "c d" (utf-8-path "é")))]
           #:when (< (random 10) 6))
       (define path (build-path dir name))
       (set! every (cons path every))
