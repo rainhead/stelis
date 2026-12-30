@@ -13,5 +13,6 @@ bd update <id> --claim  # Claim work
 bd close <id>           # Complete work
 ```
 
-Commit and push code only when the user asks. Beads are the exception: sync them
-with `bd sync` without asking (see the beads section of `CLAUDE.md`).
+Peter's global `CLAUDE.md` says when to push a branch and open its pull request
+without asking. Sync beads with `bd sync` without asking (see the beads section
+of `CLAUDE.md`).
