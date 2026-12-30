@@ -38,8 +38,16 @@
 ;; Every regular file under `dir', as a SORTED list of "/"-joined relative paths
 ;; (posix separators, so a template like "genus/{}.svg" matches regardless of OS).
 ;; The single directory-walk primitive both tree-digest and fan-out-key.rkt share.
+;;
+;; Symbolic links are followed, to files and to directories.  "Regular" means
+;; anything `file-exists?' accepts, so a named pipe is listed too.
+;;
+;; The walk builds each relative path from the names it passes on the way down,
+;; so that nothing about a file's path is computed again for each file, and it
+;; asks the filesystem once about an entry that is not a link (st-mxr.11).
 (define (dir-relpaths dir #:exclude [exclude '()])
   (define root (path->complete-path dir))
+  (define root-parts (explode-path root))
   ;; Excluded roots, as complete paths. A file is skipped when it lies under one
   ;; of them — which is how a 'dir artifact whose tree also holds ANOTHER
   ;; artifact's output names only its own extent (st-hdm: _site holds the pages,
@@ -49,18 +57,52 @@
   ;; Exploded elements, not path objects: `/a/b` and `/a/b/` are not `equal?` in
   ;; Racket. Prefix-on-elements also means `assetsX.html` is not inside `assets/`.
   (define roots (map (lambda (e) (explode-path (path->complete-path e))) exclude))
-  (define (excluded? f)
-    (define fe (explode-path f))
+  ;; An excluded root that is `dir', or lies above it, covers every file.
+  (define all-excluded?
     (for/or ([re (in-list roots)])
-      (and (>= (length fe) (length re))
-           (equal? re (take fe (length re))))))
-  (sort (for/list ([f (in-directory dir)]
-                   #:when (file-exists? f)
-                   #:unless (excluded? (path->complete-path f)))
-          (string-join (map path->string
-                            (explode-path (find-relative-path root (path->complete-path f))))
-                       "/"))
-        string<?))
+      (list-prefix? re root-parts)))
+  ;; For each excluded root below `dir', the names that lead from `dir' to it.
+  (define below
+    (for/list ([re (in-list roots)]
+               #:when (and (list-prefix? root-parts re)
+                           (> (length re) (length root-parts))))
+      (list-tail re (length root-parts))))
+  (define found '())
+  ;; `prefix' is the relative path of the directory `full', ending in "/" unless
+  ;; it is `dir' itself.  `below' holds what is left of the excluded roots that
+  ;; run through `full'.  An excluded directory is still read, so that one that
+  ;; cannot be read raises an error rather than passing unnoticed.
+  (let walk ([full root] [prefix ""] [excluded? all-excluded?] [below below])
+    (for ([name (in-list (directory-list full))])
+      (define path (build-path full name))
+      (define rest
+        (for/list ([names (in-list below)]
+                   #:when (equal? (car names) name))
+          (cdr names)))
+      ;; nothing left of an excluded root means this entry is that root
+      (define skip? (or excluded? (ormap null? rest)))
+      (define (enter)
+        (walk path
+              (if skip? prefix (string-append prefix (path->string name) "/"))
+              skip?
+              (filter pair? rest)))
+      (define (keep)
+        (unless skip?
+          (set! found (cons (string-append prefix (path->string name)) found))))
+      (case (file-or-directory-type path)
+        [(file) (keep)]
+        [(directory) (enter)]
+        ;; the type of a link says nothing about what it points at
+        [(link directory-link)
+         (cond [(directory-exists? path) (enter)]
+               [(file-exists? path) (keep)])]
+        ;; #f: the entry is gone, or `full' may not be searched
+        [else (void)])))
+  ;; A `dir' written with "." or ".." in it is refused once there is a file to
+  ;; name under it: `find-relative-path' raises on such a path.
+  (unless (or (null? found) (andmap path? root-parts))
+    (find-relative-path root root))
+  (sort found string<?))
 
 ;; tree-hashes : path-string -> (or/c (listof (cons string string)) #f)
 ;; The per-file layer under the digest: each "/"-joined relative path paired with
