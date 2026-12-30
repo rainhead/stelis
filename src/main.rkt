@@ -10,6 +10,7 @@
 ;;   racket src/main.rkt --explain --last                  ; what did the last build do?
 ;;   racket src/main.rkt --run generate-sqlite             ; execute one TASK
 ;;   racket src/main.rkt --build occurrences.db            ; execute the whole plan
+;;   racket src/main.rkt --build --reuse-dir-hashes notes  ; ...not reading directory files `stat' says are unchanged
 ;;   racket src/main.rkt --build --all --export-dir DIR    ; build EVERY target (the run.py replacement)
 ;;   racket src/main.rkt --build --from dbt-build occurrences.db   ; ...a suffix
 ;;   racket src/main.rkt --build --from notes-harvest --export-dir DIR notes  ; CRUD: targeted notes into a served dir
@@ -31,6 +32,7 @@
          "model.rkt"
          "project.rkt"
          "cache.rkt"
+         "dir-hash-store.rkt"
          "exec.rkt"
          "explain.rkt"
          "provenance-datalog.rkt"
@@ -60,6 +62,7 @@
 (define all? (make-parameter #f))           ; --all: build the whole graph (replaces run.py)
 (define mark-publish-args (make-parameter #f)) ; --mark-publish: (build epoch outcome stage path)
 (define report-dir (make-parameter #f))     ; --report-dir: with --build, where to write its report (st-3un)
+(define reuse-dir-hashes (make-parameter #f)) ; --reuse-dir-hashes: with --build (st-mxr.10)
 (define first-names (make-parameter '()))   ; --first: artifacts or tasks to build before the rest (st-8it)
 ;; --build's exit when it yielded to a waiting build (st-mxr.1.1, ADR 0018): the
 ;; caller should take the lock again and rerun. Distinct from 1 (a task failed or
@@ -120,6 +123,8 @@
               (all? #t)]
    [("--report-dir") dir "with --build: write DIR/build (`<number> <epoch>`, as --last-build prints it) and DIR/moved-keys (TARGET's moved keys, as --moved-keys prints them; absent = no basis), so the caller needs no second launch to ask (st-3un)"
                      (report-dir dir)]
+   [("--reuse-dir-hashes") "with --build: for a file of a directory artifact whose size, modification time, change time, inode and device are unchanged since its content hash was taken, use that hash instead of reading the file (ADR 0005). Pass it only where a build without it also runs regularly"
+                           (reuse-dir-hashes #t)]
    #:multi
    [("--first") nm ("put the tasks NM needs first in the plan, then the rest: NM is an artifact or a task,"
                     "and may be given more than once: the order of the flags is the order of the tiers,"
@@ -143,6 +148,8 @@
   (error 'stelis "expects a <name> (a target artifact, or a task for --run/--why)"))
 (when (and (report-dir) (not (eq? (mode) 'build)))
   (error 'stelis "--report-dir is for --build only"))
+(when (and (reuse-dir-hashes) (not (eq? (mode) 'build)))
+  (error 'stelis "--reuse-dir-hashes is for --build only"))
 
 ;; --- the project (st-ml9.1) ------------------------------------------------------
 ;; Everything below is written against P, never against a project by name. Every
@@ -382,7 +389,7 @@
 ;; the one build environment every cache-aware mode shares. resolve-relation
 ;; content-addresses db-relation inputs via DuckDB (st-d5d), so early cutoff
 ;; reaches the pre-dbt graph and not only the file edges around dbt-build.
-(define (project-env export-dir cache-dir)
+(define (project-env export-dir cache-dir #:dir-hash-store [dir-hash-store #f])
   (make-build-env (project-path P) export-dir cache-dir
                   #:resolve-relation (project-resolve-relation P)
                   #:resolve-relation-columns (project-resolve-relation-columns P)
@@ -390,6 +397,7 @@
                   ;; st-top: recipe hashes cover the resolved argv +
                   ;; named code files, so script/pin edits invalidate
                   #:runtimes RT
+                  #:dir-hash-store dir-hash-store
                   ;; st-hdm: a 'dir artifact holding ANOTHER artifact's output
                   ;; counts only its own files. Derived from the graph, so a new
                   ;; producer carves itself out and cannot be forgotten — the
@@ -979,8 +987,16 @@
    (when (report-dir) (clear-build-report! (report-dir)))
    (define-values (ordered pruned) (plan-for))
    (define to-run (plan-suffix ordered))
+   ;; st-mxr.10: only a --build keeps the content hashes of directory artifacts'
+   ;; files, and only with --reuse-dir-hashes does it use them instead of reading.
+   ;; The other modes' env (benv) has no store, so they neither read nor write it.
+   (define hash-store
+     (make-dir-hash-store (build-path stelis-cache "dir-hashes")
+                          #:reuse? (reuse-dir-hashes)))
+   (define env
+     (project-env (scratch-out-path) stelis-cache #:dir-hash-store hash-store))
    ;; st-6qc: refuse to build a plan whose file/dir outputs can't be verified.
-   (check-output-paths-resolvable G to-run benv)
+   (check-output-paths-resolvable G to-run env)
    ;; st-hdm: and refuse if two 'dir artifacts claim the same root. Nesting is how
    ;; a carve-out is expressed; an exact collision means neither carves out the
    ;; other, so both would content-address the same bytes while both claimed to
@@ -991,6 +1007,10 @@
            (or name "the whole graph") (length to-run)
            (scope-note)
            out)
+   (when (reuse-dir-hashes)
+     (if (dir-hash-store-reuses? hash-store)
+         (printf "Reusing stored content hashes for unchanged files of directory artifacts (--reuse-dir-hashes)\n")
+         (printf "--reuse-dir-hashes: the kernel's boot id cannot be read here, so every file is read\n")))
    ;; st-mxr.1.1 (ADR 0018): a build that wants the lock this one holds asks for it
    ;; by creating this file; run-plan looks for it before each task's decision and
    ;; yields the rest of the plan. The engine never takes the lock itself — the
@@ -1010,7 +1030,7 @@
    (define-values (status records pruned-builds pruned-blocks)
      (build-plan! P G to-run RT
                   #:env (task-env out)
-                  #:context benv
+                  #:context env
                   #:state-dir stelis-state
                   #:target (or name 'all)
                   #:source-epoch (source-date-epoch)
@@ -1044,6 +1064,11 @@
                        #:when (hash-ref after-ms phase #f))
               (format "~a ~a s" phase (real->decimal-string (/ (hash-ref after-ms phase) 1000.0) 1)))
             " · "))
+   (when (dir-hash-store-reuses? hash-store)
+     (define reused (dir-hash-store-reused hash-store))
+     (define read (dir-hash-store-read hash-store))
+     (printf "⏱ files of directory artifacts: ~a stored hash~a reused, ~a file~a read\n"
+             reused (if (= 1 reused) "" "es") read (if (= 1 read) "" "s")))
    ;; On a shared CPU what a build costs is CPU time, not wall time: the engine's
    ;; own, and every task process's (Racket reports reaped subprocesses' separately).
    (printf "⏱ CPU: engine ~a s · tasks ~a s\n"

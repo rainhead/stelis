@@ -286,7 +286,10 @@
 ;; tree also "exists", and merging a few keys into one silently yields an
 ;; incomplete set. The proof is the cache receipt: every 'dir output's CURRENT
 ;; tree digest must equal the digest the last clean run recorded
-;; (cache-store!'s output-hashes). No receipt, missing dir, or drifted content
+;; (cache-store!'s output-hashes). "Current" means made from each file's content as
+;; read now, except in a build given --reuse-dir-hashes, where a file that `stat'
+;; says has not changed counts with its stored hash (ADR 0005's 2026-12-29
+;; amendment). No receipt, missing dir, or drifted content
 ;; -> #f, and the caller falls back to a full rebuild.
 (define (prior-complete-build? g name env)
   (define dirs

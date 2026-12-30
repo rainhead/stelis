@@ -21,6 +21,7 @@
          racket/string
          "model.rkt"
          "tree-digest.rkt"
+         "dir-hash-store.rkt"
          "keyed-block.rkt"
          "written.rkt")
 
@@ -213,10 +214,15 @@
 ;;                      that answers it is an input to the bytes, so observing it
 ;;                      is an input observation like resolve-relation's DuckDB
 ;;                      digest — IO injected here, never performed by this module.
+;;   dir-hash-store   : (or/c dir-hash-store? #f) — where the content hashes of a
+;;                      'dir artifact's files are kept between builds, and whether
+;;                      this build reuses them (st-mxr.10, dir-hash-store.rkt).
+;;                      `--build' gives one; with #f every file is read and nothing
+;;                      is stored, as in --why, --explain and --verify.
 (struct build-env
   (resolve export-dir cache-dir
    resolve-relation resolve-relation-columns resolve-store-keys runtimes
-   resolve-dir-exclusions resolve-runtime-identity)
+   resolve-dir-exclusions resolve-runtime-identity dir-hash-store)
   #:transparent)
 
 ;; make-build-env : (symbol export-dir -> path?) path-string path-string
@@ -237,10 +243,12 @@
                         ;; its own. Absent, a 'dir means its whole tree — the
                         ;; behaviour before any directory had two producers.
                         #:resolve-dir-exclusions [resolve-dir-exclusions #f]
-                        #:resolve-runtime-identity [resolve-runtime-identity #f])
+                        #:resolve-runtime-identity [resolve-runtime-identity #f]
+                        #:dir-hash-store [dir-hash-store #f])
   (build-env resolve export-dir cache-dir
              resolve-relation resolve-relation-columns resolve-store-keys
-             runtimes resolve-dir-exclusions resolve-runtime-identity))
+             runtimes resolve-dir-exclusions resolve-runtime-identity
+             dir-hash-store))
 
 ;; env-dir-exclusions : build-env? symbol -> (listof path)
 ;; The roots inside `a` that belong to another artifact. '() when no resolver is
@@ -286,6 +294,7 @@
 ;;                  [(or/c (symbol -> (or/c (listof (cons string string)) #f)) #f)]
 ;;                  [(or/c (hash symbol -> runtime) #f)]
 ;;                  [(or/c path-string #f)]
+;;                  [#:dir-hash-store (or/c dir-hash-store? #f)]
 ;;                  -> (or/c snapshot? decision?)
 ;; Hash the task's recipe and each input's content. Each input is hashed by its
 ;; artifact KIND: a keyed 'file store by the roll-up of its per-key digests
@@ -319,7 +328,8 @@
 ;; With resolve-relation #f, db-relations fall through to unresolvable (pre-st-d5d).
 (define (input-snapshot g name resolve [resolve-relation #f] [resolve-store-keys #f]
                         [runtimes #f] [cache-dir #f] [resolve-dir-exclusions #f]
-                        [resolve-runtime-identity #f])
+                        [resolve-runtime-identity #f]
+                        #:dir-hash-store [dir-hashes #f])
   (define t (hash-ref (graph-tasks g) name))
   (cond
     [(eq? (task-kind t) 'boundary) (decision 'run 'boundary '())]
@@ -333,7 +343,7 @@
      (define pairs
        (for/list ([in (in-list data-inputs)])
          (cons in (input-hash g in resolve resolve-relation resolve-store-keys
-                              cache-dir resolve-dir-exclusions))))
+                              cache-dir resolve-dir-exclusions dir-hashes))))
      ;; each closure member -> (path . hash); a #f hash carries what to NAME —
      ;; the artifact symbol (no path) or the path string (file absent).
      (define code-input-pairs
@@ -469,9 +479,11 @@
 ;; THIS build has written is held, and only until that artifact's write generation
 ;; moves again. A dir nobody in the build wrote is still whoever's — a hand edit, a
 ;; stray file — and is walked on every ask, which is what the stale-output check
-;; (st-243's tampered merge basis) is for. "This build" is written.rkt's count of
-;; builds started in the process, not the write generation alone: a second build in
-;; one process (--verify, a test) must not inherit the first's trust. The holds are
+;; (st-243's tampered merge basis) is for. A walk lists the tree and takes each
+;; file's content hash by reading it, or, in a build given --reuse-dir-hashes, from
+;; the stored hash of a file that `stat' says has not changed (dir-hash-store.rkt).
+;; "This build" is written.rkt's count of builds started in the process, not the
+;; write generation alone: a second build in one process (--verify, a test) must not inherit the first's trust. The holds are
 ;; dropped when a build starts (run-plan calls reset-dir-observations! after
 ;; note-build-start!), since between builds anything may write. Keyed by the
 ;; artifact, its on-disk path and its exclusions, not the
@@ -479,28 +491,33 @@
 ;; dir must be walked, not answered from the first.
 (define dir-observations (make-hash))   ; (list name path exclude) -> (cons generation pairs)
 (define (reset-dir-observations!) (hash-clear! dir-observations))
-(define (dir-tree-hashes a p exclude)
+(define (dir-tree-hashes a p exclude store)
   (define key (list a (if (path? p) (path->string p) p) exclude))
   (define gen (write-generation a))
   (define held (hash-ref dir-observations key #f))
   (cond
     [(and held (= (car held) gen)) (cdr held)]
     [else
-     (define pairs (tree-hashes p #:exclude exclude))
+     (define pairs (if store
+                       (stored-tree-hashes store p #:exclude exclude)
+                       (tree-hashes p #:exclude exclude)))
      (when (and pairs (written-this-build? a)) (hash-set! dir-observations key (cons gen pairs)))
      pairs]))
 
 (define (input-hash g in resolve resolve-relation resolve-store-keys cache-dir
-                    [resolve-dir-exclusions #f])
+                    [resolve-dir-exclusions #f]
+                    [dir-hashes #f])
   (define a (hash-ref (graph-artifacts g) in #f))
   (cond
     [(and a (eq? (artifact-kind a) 'db-relation))
      (and resolve-relation (resolve-relation in))]
     [(and a (eq? (artifact-kind a) 'dir))
      (define p (resolve in))
-     (define pairs (and p (dir-tree-hashes in p (if resolve-dir-exclusions
-                                                    (resolve-dir-exclusions in)
-                                                    '()))))
+     (define pairs (and p (dir-tree-hashes in p
+                                           (if resolve-dir-exclusions
+                                               (resolve-dir-exclusions in)
+                                               '())
+                                           dir-hashes)))
      ;; tree-digest IS the keyed-block digest of the pairs (st-1e5), so the held
      ;; pairs answer the input address as well as the per-key layer
      (and pairs (keyed-block-digest pairs))]
@@ -595,7 +612,8 @@
 (define (artifact-key-parts a kind env)
   (case kind
     [(dir) (let ([p (env-resolve env a)])
-             (and p (dir-tree-hashes a p (env-dir-exclusions env a))))]
+             (and p (dir-tree-hashes a p (env-dir-exclusions env a)
+                                     (build-env-dir-hash-store env))))]
     [(db-relation)
      (define rsk (build-env-resolve-store-keys env))
      (define rrc (build-env-resolve-relation-columns env))
@@ -868,7 +886,8 @@
                                (build-env-runtimes env)
                                (build-env-cache-dir env)
                                (lambda (a) (env-dir-exclusions env a))
-                               (build-env-resolve-runtime-identity env)))
+                               (build-env-resolve-runtime-identity env)
+                               #:dir-hash-store (build-env-dir-hash-store env)))
   (if (decision? snap)
       (values snap #f)
       (let ([entry (read-cache-entry (build-env-cache-dir env) name)])

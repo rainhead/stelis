@@ -100,3 +100,77 @@
   (check-true (regexp-match? #rx"--project is required" err5))
 
   (delete-directory/files tmp))
+
+;; --reuse-dir-hashes (st-mxr.10): a --build alone keeps the stored content hashes of
+;; directory artifacts' files, says when it reuses them, and records that; --why,
+;; and --explain neither read nor write them, and refuse the flag.
+(let ()
+  (define tmp (make-temporary-file "stelis-reuse-flag-~a" 'directory))
+  (define module-file (build-path tmp "pages.rkt"))
+  (define export-dir (build-path tmp "export"))
+  (define state (build-path tmp "state"))
+  (define store-dir (build-path state "cache" "dir-hashes"))
+  (display-to-file
+   (string-append
+    "#lang racket/base\n"
+    "(require stelis/model stelis/project)\n"
+    "(provide project)\n"
+    "(define g (build-graph\n"
+    "  (list (make-task 'render 'transform #:outputs '(pages)\n"
+    "                   #:invoke (recipe 'sh '(\"mkdir -p \\\"$EXPORT_DIR/pages\\\" && echo a > \\\"$EXPORT_DIR/pages/a\\\"\"))))\n"
+    "  (list (make-artifact 'pages 'dir))))\n"
+    "(define project\n"
+    "  (make-project 'pages #:graph g\n"
+    "    #:runtimes (hash 'sh (runtime 'sh '(\"/bin/sh\" \"-c\") \"sh\"))\n"
+    "    #:path (lambda (a dir) (case a [(pages) (build-path dir \"pages\")] [else #f]))\n"
+    "    #:source-date-epoch (lambda () \"1700000000\")\n"
+    "    #:checkout (current-directory) #:checkout-env \"PAGES_DIR\"\n"
+    "    #:default-state-dir (build-path (current-directory) \".stelis-pages\")))\n")
+   module-file)
+  (define (run . args)
+    (parameterize ([current-environment-variables
+                    (environment-variables-copy (current-environment-variables))])
+      (putenv "STELIS_STATE_DIR" (path->string state))
+      (define-values (out err code)
+        (apply cli "--project" (path->string module-file)
+               "--export-dir" (path->string export-dir) args))
+      (list out err code)))
+  (define (stored)
+    (if (directory-exists? store-dir)
+        (for/list ([f (in-list (directory-list store-dir #:build? #t))])
+          (cons f (list (file->bytes f) (hash-ref (file-or-directory-stat f) 'inode))))
+        '()))
+  (define (last-line)
+    (define lines (file->lines (build-path state "history.rktd")))
+    (read (open-input-string (list-ref lines (sub1 (length lines))))))
+  (define reusing-banner #rx"Reusing stored content hashes")
+
+  (define first-build (run "--build" "pages"))
+  (check-equal? (caddr first-build) 0 (cadr first-build))
+  (check-false (regexp-match? reusing-banner (car first-build)))
+  (check-false (hash-ref (last-line) 'reuse-dir-hashes #f))
+  (define after-build (stored))
+  (check-equal? (length after-build) 1 "a build without the flag stores the hashes")
+
+  (define second-build (run "--reuse-dir-hashes" "--build" "pages"))
+  (check-equal? (caddr second-build) 0 (cadr second-build))
+  (check-true (regexp-match? reusing-banner (car second-build)) "the banner says so")
+  (check-true (regexp-match? #rx"files of directory artifacts: [0-9]+ stored hash" (car second-build))
+              (car second-build))
+  (check-true (hash-ref (last-line) 'reuse-dir-hashes #f) "and the history records it")
+
+  ;; a changed file: a mode that read the store would rewrite it
+  (display-to-file "edited" (build-path export-dir "pages" "a") #:exists 'replace)
+  (define before (stored))
+  (for ([mode (in-list '("--why" "--explain"))])
+    (define answered (run mode "pages"))
+    (check-equal? (caddr answered) 0 (cadr answered))
+    (check-equal? (stored) before (format "~a writes nothing to the store" mode))
+    (define refused (run "--reuse-dir-hashes" mode "pages"))
+    (check-not-equal? (caddr refused) 0)
+    (check-true (regexp-match? #rx"--reuse-dir-hashes is for --build only" (cadr refused))))
+  (delete-directory/files store-dir)
+  (void (run "--why" "pages"))
+  (check-false (directory-exists? store-dir) "--why creates no store")
+
+  (delete-directory/files tmp))

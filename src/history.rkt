@@ -280,7 +280,7 @@
          found)))
 
 ;; history-append! : path-string symbol graph string (listof trace-record)
-;;                   [#:project symbol] -> string
+;;                   [#:project symbol] [#:reuse-dir-hashes? boolean] -> string
 ;; Append one build to the log (creating .stelis/ as needed), storing the topology
 ;; snapshot and each record's keyed maps as blocks. Returns the graph-hash it
 ;; recorded. Append-only: existing lines are never rewritten.
@@ -289,9 +289,13 @@
 ;; the payload — because the version is a field INSIDE the snapshot value
 ;; (model.rkt's GRAPH-SNAPSHOT-VERSION) and the hash is the filename, verifiable by
 ;; re-hashing the bytes rather than by trusting a field that sits next to them.
+;; A build that reused stored hashes for the files of its 'dir artifacts
+;; (--reuse-dir-hashes, st-mxr.10) says so on its line. Like 'project, the field is
+;; additive, and it is written only when true, so other lines are as they were.
 (define (history-append! state-dir target g epoch records
                          #:project [project LEGACY-PROJECT]
-                         #:recorded-at [recorded-at (current-seconds)])
+                         #:recorded-at [recorded-at (current-seconds)]
+                         #:reuse-dir-hashes? [reuse-dir-hashes? #f])
   (define h (block-put! state-dir (graph->drisl g)))
   (make-directory* state-dir)
   (define number (add1 (or (history-last-number state-dir) (history-pruned-count state-dir))))
@@ -301,17 +305,18 @@
   ;; one build per line: `write' emits no interior newlines for these
   ;; symbol/string/list values, so line-oriented reading can skip a single
   ;; corrupt build without losing the rest.
+  (define build
+    (hash 'version HISTORY-VERSION
+          'project project
+          'number number
+          'target target
+          'graph-hash h
+          'epoch epoch
+          'recorded-at recorded-at
+          'records record-data))
   (define line
     (let ([o (open-output-string)])
-      (write (hash 'version HISTORY-VERSION
-                   'project project
-                   'number number
-                   'target target
-                   'graph-hash h
-                   'epoch epoch
-                   'recorded-at recorded-at
-                   'records record-data)
-             o)
+      (write (if reuse-dir-hashes? (hash-set build 'reuse-dir-hashes #t) build) o)
       (get-output-string o)))
   ;; The line must read back before it is appended (st-abp): a value `write' can
   ;; print but `read' cannot take — a path object, a struct, void — would be skipped

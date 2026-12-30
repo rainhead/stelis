@@ -44,6 +44,13 @@
 ;; A task fails, after writing one key, when $FAILDIR/<task> exists: the failure
 ;; is outside its input address, as a transient one is.
 ;;
+;; THE SECOND WALK (st-mxr.10) is the same walk over builds that reuse stored
+;; content hashes for the files of directories (--reuse-dir-hashes), to
+;; STELIS_SOUNDNESS_REUSE_DEPTH changes (default 1; 0 skips it). The from-scratch
+;; builds read every file. Its clock stands an hour ahead, so every stored hash is
+;; old enough to reuse, and each restored state is hashed again before the next
+;; change, so that only what the change touches differs from the store.
+;;
 ;; NOT COVERED: a task that is dishonest about its keys (one that mishandles
 ;; STELIS_REBUILD_KEYS, or groups by another key than the engine computes). That
 ;; is st-1c6's production audit and store-keyed-gate-test.rkt's job.
@@ -60,11 +67,15 @@
          "cache.rkt"
          "exec.rkt"
          "fan-out-key.rkt"
-         "build.rkt")
+         "build.rkt"
+         "dir-hash-store.rkt")
 
 (define DEPTH
   (let ([v (getenv "STELIS_SOUNDNESS_DEPTH")])
     (or (and v (string->number v)) 2)))
+(define REUSE-DEPTH
+  (let ([v (getenv "STELIS_SOUNDNESS_REUSE_DEPTH")])
+    (or (and v (string->number v)) 1)))
 (define SHAPES
   (let ([v (getenv "STELIS_SOUNDNESS_SHAPES")])
     (and v (map string->symbol (string-split v ",")))))
@@ -76,6 +87,28 @@
 (define (live-export) (build-path live "export"))
 (define (live-state) (build-path live "state"))
 (define (live-log) (build-path live "log"))
+
+;; --- reusing stored hashes (the second walk) -------------------------------------
+(define reusing? #f)                    ; which walk this is
+(define reused-hashes 0)                ; stored hashes its builds reused
+(define (live-store #:reuse? reuse?)
+  (make-dir-hash-store (build-path (live-state) "cache" "dir-hashes")
+                       #:reuse? reuse? #:boot-id "soundness"
+                       #:clock (lambda ()
+                                 (+ (* (floor (inexact->exact (current-inexact-milliseconds)))
+                                       1000000)
+                                    3600000000000))))
+;; hash every directory the live build reads or wrote, as they stand, then wait
+;; out a tick of the kernel's clock, which the margin would cover
+(define (age-the-store!)
+  (define store (live-store #:reuse? #f))
+  (define (dirs-under p)
+    (if (directory-exists? p)
+        (filter directory-exists? (directory-list p #:build? #t))
+        '()))
+  (for ([d (in-list (append (dirs-under up) (dirs-under (live-export))))])
+    (void (stored-tree-hashes store d)))
+  (sleep 0.03))
 
 ;; --- the tasks' scripts ----------------------------------------------------------
 
@@ -375,8 +408,10 @@
                           #:source-date-epoch (lambda () "1700000000")
                           #:checkout root #:checkout-env "SOUNDNESS_DIR"
                           #:default-state-dir state))
+  (define hash-store (and (hash-ref opts 'reuse #f) (live-store #:reuse? #t)))
   (define env (make-build-env (artifact-dir export) export (build-path state "cache")
-                              #:resolve-store-keys store-keys))
+                              #:resolve-store-keys store-keys
+                              #:dir-hash-store hash-store))
   (define yield-after (hash-ref opts 'yield-after #f))
   (define asked 0)
   (define-values (status _r _pb _pbl)
@@ -392,6 +427,8 @@
                    #:yield? (lambda ()
                               (set! asked (add1 asked))
                               (and yield-after (> asked yield-after))))))
+  (when hash-store
+    (set! reused-hashes (+ reused-hashes (dir-hash-store-reused hash-store))))
   status)
 
 ;; every task, in dependency order
@@ -470,7 +507,8 @@
 (define (build-and-check! sh gs opts path)
   (define g ((shape-make-graph sh) gs))
   (set! builds (add1 builds))
-  (define status (build-at! sh g (live-export) (live-state) (live-log) opts))
+  (define status (build-at! sh g (live-export) (live-state) (live-log)
+                            (if reusing? (hash-set opts 'reuse #t) opts)))
   (note-runs! sh)
   (when (directory-exists? faildir) (delete-directory/files faildir))
   (define clean? (for/and ([v (in-hash-values status)]) (memq v '(ok cached))))
@@ -510,7 +548,8 @@
   (for ([p (list up live)])
     (delete-directory/files p #:must-exist? #f)
     (define s (build-path d (file-name-from-path p)))
-    (when (directory-exists? s) (copy-directory/files s p))))
+    (when (directory-exists? s) (copy-directory/files s p)))
+  (when reusing? (age-the-store!)))
 
 ;; walk! : shape graph-state (hash task -> status) (listof change) natural -> void
 (define (walk! sh gs status path depth max-depth)
@@ -525,10 +564,10 @@
        (define st (build-and-check! sh gs2 opts (cons c path)))
        (walk! sh gs2 st (cons c path) (add1 depth) max-depth))]))
 
-(define (run-shape! sh)
+(define (run-shape! sh depth)
   ;; iterative deepening: every sequence of one change, then of two, and so on,
   ;; so the first failure found is a shortest one
-  (for ([max-depth (in-range 1 (add1 DEPTH))] #:unless failure)
+  (for ([max-depth (in-range 1 (add1 depth))] #:unless failure)
     (for ([p (list up live faildir)]) (delete-directory/files p #:must-exist? #f))
     (make-directory* up)
     ((shape-init-world sh))
@@ -536,15 +575,44 @@
     (define status (build-and-check! sh gs (hash) '()))
     (walk! sh gs status '() 0 max-depth)))
 
-(for ([sh (in-list all-shapes)]
-      #:when (or (not SHAPES) (memq (shape-name sh) SHAPES))
-      #:unless failure)
-  (run-shape! sh))
+(define (walk-all! depth)
+  (for ([sh (in-list all-shapes)]
+        #:when (or (not SHAPES) (memq (shape-name sh) SHAPES))
+        #:unless failure)
+    (run-shape! sh depth)))
+
+(walk-all! DEPTH)
 
 (printf "soundness: ~a builds, ~a from-scratch builds, depth ~a; partial runs ~s; incremental runs ~s\n"
         builds fresh-count DEPTH partial-runs incremental-runs)
 
 (check-false failure (or failure ""))
+
+;; the second walk, counted apart so that the first walk's check that every shape
+;; ran partially or incrementally stays a fact about the first
+(when (and (not failure) (positive? REUSE-DEPTH))
+  (define-values (partial incremental) (values (hash-copy partial-runs) (hash-copy incremental-runs)))
+  (hash-clear! partial-runs)
+  (hash-clear! incremental-runs)
+  (define before builds)
+  (set! reusing? #t)
+  (walk-all! REUSE-DEPTH)
+  (set! reusing? #f)
+  (printf "soundness, reusing stored hashes: ~a builds, depth ~a, ~a hashes reused; partial runs ~s; incremental runs ~s\n"
+          (- builds before) REUSE-DEPTH reused-hashes partial-runs incremental-runs)
+  (check-false failure (or failure ""))
+  (unless failure
+    (check-true (positive? reused-hashes) "the second walk never reused a hash")
+    (for ([sh (in-list all-shapes)]
+          #:when (or (not SHAPES) (memq (shape-name sh) SHAPES)))
+      (unless (null? (shape-partial sh))
+        (check-true (> (hash-ref partial-runs (shape-name sh) 0) 0)
+                    (format "shape ~a never ran a task partially while reusing" (shape-name sh))))
+      (unless (null? (shape-incremental sh))
+        (check-true (> (hash-ref incremental-runs (shape-name sh) 0) 0)
+                    (format "shape ~a never ran a task incrementally while reusing" (shape-name sh))))))
+  (for ([(k v) (in-hash partial)]) (hash-set! partial-runs k v))
+  (for ([(k v) (in-hash incremental)]) (hash-set! incremental-runs k v)))
 
 ;; a walk that never ran partially, or never incrementally, proved nothing about
 ;; those paths: each shape built for them must have used them

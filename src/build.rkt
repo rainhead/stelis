@@ -14,6 +14,7 @@
 (require "model.rkt"
          "project.rkt"
          "cache.rkt"          ; decision+snapshot, decision accessors
+         "dir-hash-store.rkt" ; dir-hash-store-reuses?
          "exec.rkt"           ; run-plan
          "history.rkt"        ; history-append!, history-prune!
          "delta-explain.rkt"  ; partial-run-deltas
@@ -53,7 +54,8 @@
 ;; Run the tasks `to-run' (already in plan order), then record the build in the
 ;; history and drop what has aged out of the project's retention. status and
 ;; records are run-plan's; pruned-builds and pruned-blocks are history-prune!'s
-;; counts, both 0 when the project keeps all its history.
+;; counts, both 0 when the project keeps all its history. An `env' whose store of
+;; directory hashes reuses them is recorded on the build's history line.
 ;;
 ;; `g' is passed beside `p' rather than read from it, because a project's graph
 ;; and the graph one build plans over need not be the same value (a test builds
@@ -87,8 +89,11 @@
   ;; written once per distinct topology.
   (timed 'history
          (lambda ()
+           (define store (build-env-dir-hash-store env))
            (history-append! state-dir target g source-epoch records
-                            #:project (project-name p))))
+                            #:project (project-name p)
+                            #:reuse-dir-hashes?
+                            (and store (dir-hash-store-reuses? store)))))
   ;; st-ml9.7: a project that keeps only recent history drops what has aged out,
   ;; and the blocks only those builds named. In batches of a thirtieth of the
   ;; retention (a day of 30): pruning rewrites the log, so once a day rather than

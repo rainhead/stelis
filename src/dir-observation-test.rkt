@@ -7,6 +7,10 @@
 ;; wrote is held, until that artifact is written again or the next build starts; a
 ;; dir nobody in the build wrote is walked on every ask, so a hand edit or a stray
 ;; file is still seen by the stale-output check.
+;;
+;; Run twice: reading every file, and reusing stored content hashes (st-mxr.10),
+;; where a walk reads only the files `stat' says have changed, and every change
+;; here must still be seen.
 
 (require rackunit
          racket/file
@@ -14,12 +18,24 @@
          "model.rkt"
          "cache.rkt"
          "keyed-block.rkt"
-         "written.rkt")
+         "written.rkt"
+         "dir-hash-store.rkt")
 
+(define (scenario! reuse?)
 (define tmp (make-temporary-file "stelis-dir-observation-~a" 'directory))
+;; a clock an hour ahead makes every entry old enough to reuse; the short sleep in
+;; write-a! stands for the margin that skips: a later write must get a later time
+(define store
+  (and reuse?
+       (make-dir-hash-store (build-path tmp "dir-hashes") #:reuse? #t #:boot-id "boot-1"
+                            #:clock (lambda ()
+                                      (+ (* (floor (inexact->exact (current-inexact-milliseconds)))
+                                            1000000)
+                                         3600000000000)))))
 (define (dir name) (build-path tmp name))
 (define (write-a! d content)
   (make-directory* d)
+  (sleep 0.05)
   (display-to-file content (build-path d "a.txt") #:exists 'replace))
 (define (hash-of s) (sha1 (open-input-bytes (string->bytes/utf-8 s))))
 (define (a-map s) (list (cons "a.txt" (hash-of s))))
@@ -32,7 +48,7 @@
 
 (define (env-for d)
   (make-build-env (lambda (a export-dir) (case a [(out) d] [(res) (build-path tmp "res")] [else #f]))
-                  tmp (build-path tmp "cache")))
+                  tmp (build-path tmp "cache") #:dir-hash-store store))
 (define (consumer-address e)
   (hash-ref (snapshot-input-hashes (input-snapshot g 'use (lambda (a) (env-resolve e a)))) 'out))
 (define (build-starts!)                      ; what run-plan does first
@@ -88,4 +104,17 @@
 (define e3 (env-for (dir "later")))
 (check-false (artifact-key-parts 'out 'dir e3) "absent -> #f")
 
-(delete-directory/files tmp)
+;; a walk over an unchanged tree, not held: with reuse it reads nothing
+(build-starts!)
+(define unchanged (artifact-key-parts 'out 'dir e1))
+(define read-before (and store (dir-hash-store-read store)))
+(build-starts!)
+(check-equal? (artifact-key-parts 'out 'dir e1) unchanged)
+(when store
+  (check-equal? (dir-hash-store-read store) read-before "an unchanged file is not read")
+  (check-true (positive? (dir-hash-store-reused store))))
+
+(delete-directory/files tmp))
+
+(scenario! #f)
+(scenario! #t)

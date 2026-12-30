@@ -11,7 +11,8 @@
          "model.rkt"
          "cache.rkt"
          "exec.rkt"
-         "written.rkt")
+         "written.rkt"
+         "dir-hash-store.rkt")
 
 ;; a synthetic exporter: writes one file per key into $EXPORT_DIR/maps, with
 ;; content "<key>:<TAG>". Honors STELIS_REBUILD_KEYS (only those keys); absent it,
@@ -82,12 +83,15 @@ SH
 ;; a task that reruns (input changed) rebuilds only the given keys and prunes the
 ;; removed ones, merging into the prior build's 'dir. `src' is an input whose change
 ;; forces the rerun; the exporter itself ignores it (it keys off TAG/the env var).
+;; Run twice: reading every file, and reusing stored content hashes (st-mxr.10),
+;; where the check of the merge basis must still see the tamper.
 (define g2
   (build-graph
    (list (make-task 'export 'transform #:inputs '(src) #:outputs '(maps)
                     #:invoke (recipe 'sh (list script))))
    (list (make-artifact 'src 'file #:provenance 'upstream) (make-artifact 'maps 'dir))))
 
+(define (through-run-plan! reuse?)
 (define root (make-temporary-file "stelis-partial2-~a" 'directory))
 (define odir (build-path root "out"))
 (make-directory odir)
@@ -95,7 +99,16 @@ SH
 (define maps2 (build-path odir "maps"))
 (define (resolve a export-dir)
   (case a [(maps) (build-path export-dir "maps")] [(src) src-file] [else #f]))
-(define env2 (make-build-env resolve odir (build-path root "cache")))
+;; a clock an hour ahead makes every entry old enough to reuse; the sleep before the
+;; tamper stands for the margin that skips
+(define store
+  (and reuse?
+       (make-dir-hash-store (build-path root "dir-hashes") #:reuse? #t #:boot-id "boot-1"
+                            #:clock (lambda ()
+                                      (+ (* (floor (inexact->exact (current-inexact-milliseconds)))
+                                            1000000)
+                                         3600000000000)))))
+(define env2 (make-build-env resolve odir (build-path root "cache") #:dir-hash-store store))
 (define (env-for tag) (list (cons "EXPORT_DIR" (path->string odir)) (cons "TAG" tag)))
 (define (files2) (sort (map path->string (directory-list maps2)) string<?))
 (define (content2 k) (file->string (build-path maps2 k)))
@@ -119,7 +132,8 @@ SH
 ;; build 3: the merge basis is TAMPERED (st-243) — the on-disk dir no longer
 ;; matches the last clean run's receipt, so the caller's partial plan is refused
 ;; and the task rebuilds FULLY (every key rewritten, nothing pruned).
-(display-to-file "hand-edited" (build-path maps2 "a") #:exists 'replace)
+(sleep 0.05)
+(display-to-file (if reuse? "a:v9" "hand-edited") (build-path maps2 "a") #:exists 'replace)
 (display-to-file "v3" src-file #:exists 'replace)
 (let-values ([(_s _r) (run-plan g2 '(export) runtimes #:env (env-for "v3") #:context env2
                                 #:state-dir (build-path root ".stelis")
@@ -138,8 +152,13 @@ SH
                                 (lambda (n) (if (eq? n 'export) (cons '("b") '()) #f)))]) (void))
 (check-equal? (content2 "b") "b:v4" "with a clean receipt the partial path re-engages")
 (check-equal? (content2 "a") "a:v3" "…merging into the intact prior build")
+(when store
+  (check-true (positive? (dir-hash-store-reused store)) "stored hashes were reused"))
 
-(delete-directory/files root)
+(delete-directory/files root))
+
+(through-run-plan! #f)
+(through-run-plan! #t)
 
 ;; --- the READER arm, end to end (st-qxq) -----------------------------------------
 ;; The site-render shape, proven hermetically: a task that CONSUMES a keyed input

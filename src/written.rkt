@@ -12,8 +12,10 @@
 ;; The trust this rests on is the engine's own: a skip decision already assumes a
 ;; task writes nothing it doesn't declare, and --verify-edges is what checks it. A
 ;; writer outside the build (a shell, another process) is invisible here, which is
-;; why this lives in memory and dies with the process: a cached observation never
-;; outlives the build that made it.
+;; why this lives in memory and dies with the process: an observation held on the
+;; strength of what tasks declare never outlives the build that made it. (The stored
+;; content hash of a directory artifact's file does outlive it. It rests on what
+;; `stat' says about the file, not on who wrote it: dir-hash-store.rkt, st-mxr.10.)
 
 (provide note-written! write-generation note-build-start! written-this-build?)
 

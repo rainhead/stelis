@@ -69,10 +69,16 @@
 ;; map the digest rolls up — exposed so per-KEY observations (st-6dv) can record
 ;; which fan-out members changed, and H2 delta propagation can attribute change to
 ;; one key rather than rebuilding the whole set.
-(define (tree-hashes dir #:exclude [exclude '()])
+;; #:file-hash answers for one file's content hash, given its relative path and its
+;; path on disk; by default it reads the file. A build's store of hashes answers
+;; through it (dir-hash-store.rkt, st-mxr.10).
+(define (tree-hashes dir
+                     #:exclude [exclude '()]
+                     #:file-hash [file-hash (lambda (_rel path)
+                                              (call-with-input-file path sha1))])
   (and (directory-exists? dir)
        (for/list ([rel (in-list (dir-relpaths dir #:exclude exclude))])
-         (cons rel (call-with-input-file (rel->path dir rel) sha1)))))
+         (cons rel (file-hash rel (rel->path dir rel))))))
 
 ;; tree-digest : path-string -> (or/c string #f)
 ;; The order-independent content hash of the directory tree rooted at `dir', or #f

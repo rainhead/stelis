@@ -8,7 +8,8 @@
 (require rackunit
          racket/file
          "model.rkt"
-         "cache.rkt")
+         "cache.rkt"
+         "dir-hash-store.rkt")
 
 ;; --- decide: the pure core ---------------------------------------------------
 
@@ -243,13 +244,25 @@
 
 ;; the same for a 'dir output, whose digest is the roll-up of its per-file hashes —
 ;; so a single edited file inside a 1,600-file tree moves it.
-(let* ([dir-out (build-path tmp "pages")]
+;; Run twice: reading every file, and reusing stored hashes (st-mxr.10) from a clock
+;; an hour ahead, so that every entry is old enough to reuse. The short sleeps stand
+;; for the margin that clock skips: a later write must get a later time.
+(define (an-hour-ahead)
+  (+ (* (floor (inexact->exact (current-inexact-milliseconds))) 1000000) 3600000000000))
+(for ([store (in-list (list #f
+                            (make-dir-hash-store (build-path tmp "dir-hashes")
+                                                 #:reuse? #t #:clock an-hour-ahead
+                                                 #:boot-id "boot-1")))])
+  (define (put! file content)
+    (sleep 0.05)
+    (display-to-file content file #:exists 'replace))
+(let* ([dir-out (build-path tmp (if store "pages-reused" "pages"))]
        [g-d (build-graph
              (list (make-task 'render 'transform #:inputs '(raw) #:outputs '(pages)))
              (list (make-artifact 'raw 'file #:provenance 'upstream) (make-artifact 'pages 'dir)))]
        [env-d (make-build-env (lambda (a _d)
                                 (case a [(raw) raw-path] [(pages) dir-out] [else #f]))
-                              tmp cache-dir)])
+                              tmp cache-dir #:dir-hash-store store)])
   (make-directory dir-out)
   (display-to-file "one" (build-path dir-out "a.json"))
   (display-to-file "two" (build-path dir-out "b.json"))
@@ -257,15 +270,26 @@
                 (list dir-out) (output-snapshot g-d 'render env-d))
   (check-equal? (task-decision g-d 'render env-d) (decision 'skip 'cached '())
                 "an untouched dir output is a clean skip")
-  (display-to-file "two, edited" (build-path dir-out "b.json") #:exists 'replace)
+  (when store
+    (check-true (positive? (dir-hash-store-reused store)) "the clean skip reused hashes"))
+  (put! (build-path dir-out "b.json") "owt")
+  (check-equal? (task-decision g-d 'render env-d)
+                (decision 'run 'output-stale '(pages))
+                "one file edited to the same size makes the dir output stale")
+  (put! (build-path dir-out "b.json") "two, edited")
   (check-equal? (task-decision g-d 'render env-d)
                 (decision 'run 'output-stale '(pages))
                 "one edited file inside the tree makes the dir output stale")
-  (display-to-file "two" (build-path dir-out "b.json") #:exists 'replace)
-  (display-to-file "three" (build-path dir-out "c.json"))
+  (put! (build-path dir-out "b.json") "two")
+  (put! (build-path dir-out "c.json") "three")
   (check-equal? (task-decision g-d 'render env-d)
                 (decision 'run 'output-stale '(pages))
-                "a STRAY file nobody declared also moves it — the dir is the artifact"))
+                "a STRAY file nobody declared also moves it — the dir is the artifact")
+  (delete-file (build-path dir-out "c.json"))
+  (delete-file (build-path dir-out "a.json"))
+  (check-equal? (task-decision g-d 'render env-d)
+                (decision 'run 'output-stale '(pages))
+                "and so does a deleted one")))
 
 ;; an AUTHORITATIVE output is exempt: it is never recorded (cutoff doesn't apply to
 ;; forward-only state), so comparing it to a recorded digest would rerun forever.
